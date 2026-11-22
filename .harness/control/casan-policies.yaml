@@ -1,0 +1,431 @@
+# CASAN uplift policy pack — declarative policies that close the documented
+# H1/H2/H3/H6/H7 gaps. The RUBRIC each layer is scored against (what H7 asks
+# for, why, and its "câu hỏi chốt") is docs/casan_harness_assessment.md —
+# both it and docs/harness-rules-and-assessment-*.html now ship with the
+# bundle (bundle.yaml `provides.docs`); before this they were cited but never
+# shipped, so the document this comment points to did not exist on install.
+#
+# C2: these are DATA read by consumers (hooks, verify skill, portal, gateway) —
+#     never hardcode them in scripts.
+# C10 (honest enforcement): each section notes where it is actually enforced.
+#     Sections marked `enforced_at: gateway` are declarations the local hooks
+#     surface but cannot hard-enforce — server-side PDP does. Do not read a
+#     declared policy as a hard guarantee until its gateway rule is live.
+schema_version: "1.0.0"
+
+# ---------------------------------------------------------------- H1 Context
+context:
+  enforced_at: session_start_hook          # hook loads the pointer store
+  # Governs the ASSISTANT plane: pointer store, retrieval index and staleness of THIS repo's assistant context.
+  # NOT the product's own runtime behaviour -- see orchestration.governs.
+  governs: assistant_workflow
+  pointer_store: ".harness/context/pipeline-context.yaml"
+  staleness_ttl_minutes: 240                # context older than this = stale -> refresh
+  required_keys:                            # sub-agents must find these without re-scan
+    - "srs_path"
+    - "spec_path"
+    - "tech_stack"
+    - "artifact_paths"
+  clean_on_stale: true
+  # C2 - discovery is DATA, not hardcoded in the scan scripts. Every entry below
+  # is a path/glob relative to the repo root, evaluated IN ORDER:
+  #   no wildcard -> exact path, taken when it exists (canonical, preferred)
+  #   wildcard    -> matches are SORTED and the first wins (deterministic across runs)
+  artifact_globs:                           # structural dirs recorded when present
+    - "docs"
+    - "tests"
+    - "contracts"
+    - ".harness"
+  source_globs:                             # where the CODE lives - a match that is a
+    - "src"                                 # directory contributes itself; a match that
+    - "app"                                 # is a FILE contributes its parent dir, so
+    - "lib"                                 # "*/__init__.py" names a Python package on
+    - "*/__init__.py"                       # layouts whose package is not called "src"
+  srs_candidates:
+    # This repo has no separate SRS - harness-spec.md IS where the requirements
+    # are stated, so it legitimately serves as the SRS pointer here. A project
+    # with a real SRS keeps the canonical entries below and drops this line.
+    - "docs/harness-spec.md"
+    - "docs/SRS.md"
+    - "docs/srs.md"
+    - "SRS.md"
+    - "SRS*.md"
+    - "srs*.md"
+    - "*requirements*.md"
+  spec_candidates:
+    # Put YOUR canonical spec first - an exact path that does not exist is simply
+    # skipped, so per-project entries are safe to keep in this shared default.
+    - "docs/harness-spec.md"
+    - "docs/spec.md"
+    - "docs/SPEC.md"
+    - "spec.md"
+    - "*spec*.md"
+    - "SPEC*.md"
+    - "openapi*.y*ml"
+  # C2 - the exclusion list is DATA too. It used to be hardcoded inside both
+  # context builders, and the directory that mattered most was missing from it:
+  # in a repo with a git worktree under .claude/worktrees, srs_path resolved to
+  # the STALE COPY inside the worktree. Sub-agents then read the wrong SRS with
+  # no error and no signal - a silent-wrong, worse than a crash.
+  #
+  # SCOPE: this filters the RECURSIVE candidate scan only - the wildcard entries
+  # of srs_candidates / spec_candidates above. It is deliberately NOT applied to
+  # artifact_globs / source_globs, which is why ".harness" can be excluded from
+  # the scan and still be recorded as an artifact dir.
+  #
+  # An entry matches when it appears as a path SEGMENT of a candidate's path
+  # relative to the repo root, so "vendor" excludes "a/vendor/b.md" but not
+  # "a/vendored.md". "*" and "?" are wildcards; matching is case-insensitive in
+  # both shells.
+  #
+  # Deleting this key does NOT disable filtering - both builders fall back to
+  # exactly the list below. Excluding nothing would silently start indexing
+  # node_modules and .git, a louder regression than the bug this key fixes.
+  exclude_globs:
+    - "node_modules"        # thousands of vendored READMEs/specs, none of them yours
+    - ".git"                # object store and other branches' copies of your own docs
+    - "dist"                # build output: a generated, already-stale copy of a real doc
+    - "build"               # same hazard, the other conventional name
+    - ".harness"            # the harness's own docs would outrank the project's SRS
+    - ".claude/worktrees"   # a second full checkout -> stale SRS (the reported failure)
+    - "vendor"              # Go/Composer vendored trees: same problem as node_modules
+    - ".venv"               # site-packages ships its own *requirements*.md and specs
+  retrieval:                                # RAG-lite / semantic cache (harness_rag.py)
+    sources:                                # what gets indexed for retrieval
+      - "docs/**/*.md"
+      - "*.md"
+      - "contracts/**/*.yaml"
+      - "CLAUDE.md"
+    chunk_lines: 40
+    top_k: 5
+    # Optional neural backend: set this env to a command that reads text on
+    # stdin and prints a JSON float vector. Unset => BM25 lexical (offline).
+    embed_cmd_env: "HARNESS_EMBED_CMD"
+
+# ------------------------------------------------------------------- H2 Tool
+tool:
+  enforced_at: gateway
+  # Governs the ASSISTANT plane: which tools an AGENT may call while working in this repo.
+  # NOT the product's own runtime behaviour -- see orchestration.governs.
+  governs: assistant_workflow
+  idempotency_required:                     # side-effect tools that must carry a key
+    - "deploy"
+    - "rollback_deploy"
+    - "mysql_query"
+    - "http_fetch"
+    - "run_command"
+    - "exec_in_container"
+  rate_limits:                              # calls per window (advisory to gateway)
+    http_fetch: { per_minute: 30 }
+    run_command: { per_minute: 20 }
+    deploy: { per_hour: 6 }
+
+# ------------------------------------------------------------- H3 Evaluation
+evaluation:
+  enforced_at: pdp                          # PDP denies a release unless the gate passes (v1.4.3)
+  # Governs the ASSISTANT plane: the quality gate on AGENT output before a change is accepted.
+  # NOT the product's own runtime behaviour -- see orchestration.governs.
+  governs: assistant_workflow
+  enforce: true                             # server-side release gate on/off
+  release_tools: ["deploy", "rollback_deploy"]
+  golden_dataset_path: ".harness/eval/golden/"
+  # R-4 — every production bug earns a golden case. The constitution has asked
+  # for this as a recommendation for a while; the generator can scaffold the
+  # case, but without something that CHECKS it the scaffold stays empty, and
+  # 8 of 9 project reviews complained the golden set is 12 generic cases.
+  #
+  # A golden case claims a bug by naming it: {"id": "...", "bug": "B-04", ...}.
+  # harness doctor reports the coverage ratio and names uncovered bugs.
+  #
+  # Default false ON PURPOSE. Shipping a check that turns eleven existing
+  # projects red on day one is the cry-wolf failure C14 forbids -- it would
+  # teach everyone to skip doctor's output in the same week C12 started relying
+  # on people reading it. Flip to true per project once it has caught up, and
+  # the same check becomes a hard FAIL.
+  require_golden_per_bug: false
+  # H3 "closing question": if a step fails after two earlier steps already ran,
+  # does the pipeline recover -- and can anyone TELL whether the recovery ever
+  # ran at all? Agent Pipeline Runs sat at 0/12 fleet-wide not because nobody
+  # used impact-review, but because RECORD (harness-pipeline-log) is a prompted
+  # step in a SKILL.md, not a hook -- "ran the pipeline, forgot to log it" and
+  # "never ran it" render as the identical zero. This closes that gap for real:
+  # when true, a release is denied unless a PipelineRun was actually logged for
+  # the EXACT commit being shipped (matched on head_ref against the hook's own
+  # `git rev-parse HEAD`, not a self-reported claim). It does not re-verify
+  # that run's own numbers (found/confirmed/fixed stay self-reported) -- only
+  # that a run was logged for this commit at all.
+  #
+  # Default false ON PURPOSE, same reasoning as require_golden_per_bug just
+  # above: every project's PipelineRun history starts at zero, so shipping this
+  # ON turns every release fleet-wide red on day one -- the cry-wolf failure
+  # C14 forbids. Flip to true per project once its release workflow actually
+  # calls impact-review (or another pipeline skill) and logs the result before
+  # deploying.
+  require_pipeline_record_for_release: false
+  buglist_path: "buglist.md"
+  # Bugs that CANNOT be a golden case, and why. The golden runner evaluates
+  # exactly one thing: whether an input string is denied by the guard policy. A
+  # parser bug, an encoding bug or an ingest 422 has no such input. Demanding a
+  # case for those invites the worst outcome available -- a fake case written to
+  # clear a check -- so they are exempted in the open with a reason instead.
+  #
+  # doctor verifies the exemption is DECLARED. It cannot verify the reason is
+  # true or that the named regression test exists; that limit is stated in the
+  # check's own output rather than left for a reader to discover (C12).
+  golden_exempt_bugs:
+    B-01: "missing buglist.md — a repo-layout gap, no runtime input to deny"
+    B-02: "policy file did not declare its plane — a config-content bug"
+    B-03: "bundle.yaml not YAML-parseable — packer read it line-wise; covered by schema validation in policy-ci"
+    B-04: "ingest returned 422 on evidence bundles — HTTP payload shape, covered by portal backend tests"
+    B-05: "release parser read passed/failed backwards — output parsing, covered by anchored regex + suite tests"
+    B-06: "Add-Content wrote a BOM into JSONL — file encoding, covered by policy-ci bom check"
+    B-07: "buglist table column shift — covered by tests/test_ingest_buglist.py"
+    B-08: "repeat of B-03 while hand-editing bundle.yaml — same schema coverage"
+    B-09: "CASAN withheld-evidence could launder a real failure — scoring logic, covered by portal backend tests"
+    B-10: "plane check filtered on a vendor prefix — covered by policy-ci plane checks"
+    B-11: "H4-1/H5-4 could only recognise one vendor's hook — wording/scoring, no deny input"
+  regression_suites_required:               # must PASS before a deploy/release is allowed
+    - "policy-ci"
+    - "red-team"
+    - "golden"                              # golden-set regression over the REAL deny policy
+  # Commands harness-release runs to PRODUCE the report for each required suite.
+  # Fill per project (empty => suite counted as "not run" and the gate blocks).
+  # NOTE: values must not contain a quote or '#' (the runner's line parser stops there).
+  #
+  # >>> THIS SECTION SHIPS WITH ONLY THE HARNESS'S OWN THREE SUITES. <<<
+  # policy-ci/red-team/golden prove the HARNESS's guards work — they say nothing
+  # about whether YOUR APPLICATION's code works. H3 ("evaluation") is scored
+  # from regression_suites_required above, so if you never add your project's
+  # own suite here, H3 is graded as if the project shipped zero tests, no
+  # matter how large its real suite is. Reported by a consuming project: their
+  # actual test count (3400+ tests, real coverage) was invisible to H3 until
+  # they added a fourth entry below.
+  #   my-suite: "pytest -q"                 # or: npm test --silent · go test ./...
+  # Add its name to regression_suites_required above too, or it is optional and
+  # never gates a release.
+  suite_commands:
+    # All three are shipped BY THE BUNDLE, so a freshly-onboarded project can
+    # satisfy its own release gate out of the box (no project-specific paths).
+    policy-ci: "python .harness/scripts/lib/harness_policy_check.py ."
+    red-team: "python .harness/scripts/lib/harness_redteam.py ."
+    golden: "python .harness/scripts/lib/harness_golden.py ."
+  max_report_age_hours: 24                  # a passing report older than this is "stale" -> re-run before release
+  judge:
+    min_overall_score: 70                   # below -> CHANGES_REQUIRED
+    hard_stop_verdict: "REJECTED"           # pipeline stops, routes to fix agent
+    max_fix_retries: 5
+    back_to_plan_cycles: 3
+
+# ---------------------------------------------------- H4 Security (outbound)
+security:
+  enforced_at: gateway                      # local guard has 30 deny-patterns; outbound
+  # Governs the ASSISTANT plane: scanning of AGENT input/output and the commands agents run.
+  # NOT the product's own runtime behaviour -- see orchestration.governs.
+  governs: assistant_workflow
+                                            # allowlist is a gateway PDP rule (honest C10)
+  outbound_allowlist:                       # http_fetch / network egress permitted hosts
+    - "api.anthropic.com"
+    - "api.openai.com"
+    - "github.com"
+    - "*.githubusercontent.com"
+  block_cloud_metadata: true                # 169.254.169.254 (also a local deny-pattern)
+  redact_pii_in_logs: true
+
+# --------------------------------------------------------- H5 Governance
+governance:
+  enforced_at: gateway                      # approval workflow is server-side PDP
+  # Governs the ASSISTANT plane: approval and audit of AGENT actions in this repo.
+  # NOT the product's own runtime behaviour -- see orchestration.governs.
+  governs: assistant_workflow
+  approval_required:                        # high-risk actions that need a human OK
+    - "deploy"
+    - "rollback_deploy"
+    - "mysql_query"          # writes
+    - "provider_key_rotate"
+  immutable_ledger: ".harness/ledger/chain.jsonl"   # hash-chain, tamper-evident (C9)
+  compliance_report: "monthly"
+  # H3/H5 -- the qa-gate stage's verdict gates the release-affecting tools. The
+  # 6-stage DAG writes `pipeline.qa_gate_verdict` into pipeline-context.yaml;
+  # when this is enabled, harness-post-tool-use denies the tools below on any
+  # value other than APPROVED.
+  #
+  # DEFAULT OFF on purpose (C2 -- the decision is data, not script). A project
+  # still on the legacy 3-stage DAG has no qa-gate stage and therefore no
+  # verdict at all, so shipping this on-by-default would block every commit in
+  # every such project -- a breaking change delivered as a bugfix. Turn it on
+  # once your workflow.yaml actually has the qa-gate stage.
+  #
+  # HONEST SCOPE (C10): this is a LOCAL hook, defense-in-depth, not a boundary.
+  # It raises the cost of shipping unverified work; it does not make it
+  # impossible. The real boundary for release actions is the server-side gateway
+  # PDP. Once enabled, a missing or unreadable verdict fails CLOSED and says so.
+  qa_gate:
+    enabled: false
+    blocking_tools:
+      - "run_command"
+      - "git_commit"
+      - "git_push"
+      - "deploy"
+      - "rollback_deploy"
+      - "mysql_query"
+  # Where the ONE common governance text (CLAUDE.harness.md) gets projected, so
+  # every assistant working in this repo reads the same C1-C10 rules. The
+  # installer writes a delimited managed block into each - your own content in
+  # these files is never touched. Adding a tool = adding a line here (C2).
+  #
+  # HONEST SCOPE (C10): only Claude Code ENFORCES these via .claude hooks. For
+  # every other assistant this file is guidance the model may ignore, so the
+  # real enforcement for them is server-side (gateway PDP) + policy-CI + branch
+  # protection -- not the text below.
+  guide_targets:
+    - "CLAUDE.md"                           # Claude Code
+    - "AGENTS.md"                           # the cross-tool convention: OpenAI Codex,
+                                            # Cursor, Jules and others read this one
+    - ".github/copilot-instructions.md"     # GitHub Copilot
+    # Uncomment the ones your team actually uses -- each is just another file the
+    # same text is written into. An assistant with no project-instructions file
+    # (a plain chat UI, e.g. DeepSeek chat) cannot be reached this way: paste
+    # AGENTS.md into the conversation, or drive it through an IDE tool below.
+    # - ".cursor/rules/harness-governance.mdc"   # Cursor (newer rules format)
+    # - ".windsurfrules"                         # Windsurf
+    # - ".clinerules"                            # Cline
+    # - ".continuerules"                         # Continue
+    # - ".aider.conf.md"                         # Aider (conventions file)
+    # - ".idx/airules.md"                        # Firebase Studio / Project IDX
+
+# ------------------------------------------------------- C15 Handoff
+# C15 "Handoff after every task": the Stop hook (harness-handoff-check) blocks a
+# stop ONCE when files changed this session but `path` was not updated. Missing
+# section = these defaults (a fleet update may park this file as *.new); only an
+# explicit `enabled: false` turns it off. Local reminder, bypassable (C10).
+handoff:
+  enabled: true
+  path: "Handoff.md"
+  remind_on_stop: true
+  max_age_days: 14                          # doctor WARNs when older than HEAD by this
+  dated_glob: "docs/HANDOFF-*.md"           # superseded dated handoffs: merge, then delete
+  ignore_paths:                             # changes here do not count as "work"
+    - ".harness/telemetry/"
+    - ".harness/ledger/"
+    - ".harness/local/"
+    - ".harness/context/"
+
+# C16 "Worktree budget": at most `max_extra` git worktrees besides the main
+# checkout. Each is a full copy of the source (B-91: 92,196 files under
+# .claude/worktrees hung the Portal sync). Read by harness_worktree.py:
+#   PreToolUse guard   denies EnterWorktree / Agent(isolation: worktree) /
+#                      `git worktree add` when the budget is full (Claude Code only);
+#   Stop hook          once per HEAD in a finished worktree: "merge it now";
+#   SessionStart       notes an over-budget, merged-but-kept or abandoned one;
+#   doctor             WARN (never FAIL) for the same;
+#   git post-checkout  warns Codex / a person (cannot undo the add) -- install
+#                      with `harness-worktree install-git-hook`.
+# `harness-worktree finish` = merge into merge_target, push, remove, branch -d.
+# Missing section = these defaults; only `enabled: false` turns it off (C10:
+# local defense-in-depth, not a boundary).
+# 12-11 (operator: "triet de"): one worktree, merged ones are finished AUTOMATICALLY
+# (SessionStart, Stop for the other worktrees of the repo, and the daily sweep task
+# `harness-worktree sweep -Base E:\Develop`), doctor grades a breach FAIL.
+worktrees:
+  enabled: true
+  max_extra: 1                              # worktrees allowed besides main, per repo
+  merge_target: "main"
+  push_after_merge: true                    # finish pushes merge_target when it tracks a remote
+  remind_on_stop: true
+  merged_idle_hours: 2                      # merged + clean + untouched this long -> finish it
+  stale_after_days: 1                       # untouched this long -> "abandoned" (reported, never auto-merged)
+  auto_finish_merged: true                  # SessionStart / Stop / sweep run `finish` on merged+clean+idle worktrees
+  doctor_grade: fail                        # fail | warn
+
+# C17 "Write scope" (15-11-2026, owner's ruling after 17 repo copies -- ~11 GB --
+# were written to the root of E:\ by a session granted one project): a session
+# writes ONLY inside the project folder it was granted, plus that project's own
+# Claude memory dir. Not %TEMP%, not the session scratchpad, not a sibling project.
+# harnessd decides (harness_write_scope.py): file tools exactly; shell commands by
+# pattern (verb table: .harness/control/write-scope.json); after each shell command
+# a new entry in the drive root / beside the project is reported + logged. The
+# granted folder comes from the session's transcript path, not from `cwd`.
+# Missing section = these defaults; only `enabled: false` turns it off. C10: local
+# defense-in-depth -- the hard boundary is a restricted OS account.
+write_scope:
+  enabled: true
+  allow_claude_memory: true                 # ~/.claude/projects/<this project's key>/memory
+  detect_new_entries: true                  # report entries that appear in the drive root / beside the project
+  extra_allowed: []                         # more folders this project may write (absolute, or relative to the project)
+
+# Harness v3 Dot A: the resident daemon (.harness/scripts/lib/harnessd.py) that
+# serves the PreToolUse / PostToolUse hooks over http (Claude Code `type: http`),
+# so no PowerShell/bash process is spawned per tool call (measured 12-11: 970-1290 ms
+# and 60-95 MB each, twice per call). `port` must match the URLs in
+# .claude/settings.json + settings.posix.json. `on_failure` is what settings.json
+# should carry: continue = a dead daemon lets the call through until `ensure`
+# revives it at the next prompt (C10, documented); block = fail-closed (needs
+# Claude Code >= 2.1.295). Missing section = these defaults.
+daemon:
+  enabled: true
+  port: 47631
+  idle_exit_minutes: 480                    # exit after this long with no hook request
+  pre_tool_use_timeout_s: 20                # the `timeout` the http hook entries should carry
+  on_failure: continue                      # continue | block
+  ledger_queue_max: 10000                   # queued ledger entries before one is recorded as lost
+
+# ------------------------------------------------------------ H6 AgentOps
+agentops:
+  enforced_at: portal_and_hooks             # portal computes; hooks emit signals
+  # Governs the ASSISTANT plane: cost/latency/drift of the AGENTS working on this repo.
+  # NOT the product's own runtime behaviour -- see orchestration.governs.
+  governs: assistant_workflow
+  cost_anomaly:
+    session_multiplier: 3.0                 # session tokens/cost > 3x rolling baseline -> alert
+    absolute_usd_alert: 5.0                 # single session cost cap for alert
+  hallucination_flags:                      # captured as security/quality incidents
+    - "judge_verdict_rejected"
+    - "retry_budget_exhausted"
+    - "test_regression_after_pass"
+  drift:                                     # per-model cost/event drift detection (portal)
+    window_days: 14
+    threshold: 0.25                          # flag a >25% recent-vs-prior shift
+  # Real alert delivery (v1.4.1): email admins + POST to a webhook. The webhook
+  # URL is best set via the ALERT_WEBHOOK_URL env (ops-controlled); this is the
+  # fallback. Slack-compatible payload {"text": ...}.
+  webhook_url: ""
+  alert_routing: ["portal", "email", "webhook", "agentops.log"]
+  # `harness doctor` counts hook-errors.log entries NEWER than this mark as live; the
+  # ones at or before it were read and handled and STAY in the log (C14: never delete a
+  # diagnostic to quiet a file). Move the mark forward only after reading what it retires.
+  # 12-11-2026 22:00 JST: end of the pre-daemon era -- the OOM / ledger-append lines
+  # before it are explained (B-97, perf03; harnessd serves the hooks since 1.8.25).
+  # 15-11-2026 21:15 JST: the two "C17 write-scope check failed (fail-open): name
+  # '_executed_scripts' is not defined" lines (21:14:05, 21:14:22) -- the daemon loaded
+  # harness_write_scope.py while it was being edited (B-104 work); the function exists
+  # since, test_write_scope.py 43/43 (read 16-11), no newer line.
+  hook_errors_acknowledged_through: "2026-11-15T21:15:00+09:00"
+
+# ------------------------------------------------------ H7 Orchestration
+orchestration:
+  enforced_at: workflow_engine
+  # WHICH PLANE THIS GOVERNS -- read this before wiring anything to it.
+  # It governs the ASSISTANT/CI workflow that BUILDS this repo: which Claude
+  # model an agent may plan/code/review with, and how the pipeline retries a
+  # stage. It does NOT govern the product's own LLM calls. A project whose
+  # runtime calls models keeps that chain in the product's own config, per
+  # provider.
+  #
+  # Why this warning is here: `model_fallback` below reads like "the model
+  # fallback chain", so in a repo that is itself an LLM product the obvious next
+  # step looks like wiring the product gateway to it -- and that is an outage.
+  # Sending an assistant-plane model id to a different provider's endpoint fails
+  # every call, and it surfaces as a BAD KEY rather than a bad model name, which
+  # is expensive to debug. policy-ci asserts the two planes stay separate.
+  governs: assistant_workflow
+  model_fallback:                           # primary -> fallback per profile (C4 ladder)
+    planning:      ["claude-opus-5-5", "claude-sonnet-5-5"]
+    coding:        ["claude-sonnet-5-5", "claude-opus-5-5"]
+    review:        ["claude-sonnet-5-5", "claude-opus-5-5"]
+    summarization: ["claude-haiku-4-5-20251001", "claude-sonnet-5-5"]
+  retry:
+    max_attempts: 3
+    backoff: "exponential"
+  transaction:
+    rollback_on_failure: true               # deploy workflow rolls back on mid-pipeline fail
+    boundary: "workflow"
