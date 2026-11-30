@@ -59,7 +59,8 @@ class TestSafeWalk(unittest.TestCase):
     def test_scan_rule_uses_safe_walk(self):
         src = (Path(__file__).resolve().parent.parent
                / "cleaner" / "scanner.py").read_text(encoding="utf-8")
-        self.assertIn("safe_walk(base)", src)
+        self.assertIn("safe_walk(base", src)
+        self.assertIn("onerror=on_walk_error", src)
 
 
 class TestWatchdog(unittest.TestCase):

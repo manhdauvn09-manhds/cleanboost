@@ -1,5 +1,10 @@
-psutil>=5.9
-pyyaml>=6.0
-customtkinter>=5.2
+# Security floor pins (audit 2026-11):
+# - pillow >= 10.3.0 : covers CVE-2023-50447 (ImageMath code execution)
+#   and CVE-2023-44271 (ImagePath overflow)
+# - pyyaml >= 6.0.1  : safe_load hardening (CVE-2020-14343 era fixed in 5.4)
+# - psutil  >= 5.9.8 : current stable, no known CVEs
+psutil>=5.9.8
+pyyaml>=6.0.1
+customtkinter>=5.2.2
 
-pillow
+pillow>=10.3.0

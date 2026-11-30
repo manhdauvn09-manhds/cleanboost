@@ -67,7 +67,7 @@ def port_severity(port: int, bind_ip: str) -> str:
         return "normal"
     if p not in SENSITIVE_PORTS:
         return "normal"
-    if (bind_ip or "") in ("0.0.0.0", "::", ""):
+    if (bind_ip or "") in ("0.0.0.0", "::", ""):  # nosec B104 — string comparison, no socket is ever bound
         return "critical"
     if (bind_ip or "") in ("127.0.0.1", "::1"):
         return "warning"

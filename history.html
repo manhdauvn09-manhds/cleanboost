@@ -38,6 +38,72 @@
 <main>
 
 <div class="version">
+  <h2>v2.13.0 — Đề xuất cải tiến toàn diện: máy quét x100, dashboard sống, giao diện sáng mới</h2>
+  <div class="date">2026-11-29 — User yêu cầu thực hiện đề xuất cải tiến (de-xuat-cai-tien-toan-dien.html): Phase A+B+C+D</div>
+
+  <div class="entry">
+    <h3>Nền móng giao diện (Phase A)</h3>
+    <ul>
+      <li><b>ui/theme.py mới</b> — single source of truth cho palette (THEMES/ACCENTS/SOFT, token khoảng cách, row height), contrast helper đo WCAG. app.py giữ tên C_* (contract test AST) nhưng mọi giá trị gán từ token module; LIGHT palette mới: nền #F6F8FC ấm, CARD2 #EDF1F8, LINE #E3E9F3, TXT #16203A (13.9:1), MUT 5.1:1 — đạt AA.</li>
+      <li>Sửa 6 lỗi light theme nhìn thấy được: ô search bị cắt (width 236 + placeholder ngắn), badge nav tràn pill (cộng width cho trang có badge), trùng lặp 2 ô search (bỏ ô trong trang Processes — topbar là duy nhất), Treeview row 34px + header gọn, health không còn chờ bấm, quick-actions đều nhau.</li>
+      <li><b>Bug thật được sửa:</b> _on_search_changed từng check self.proc_tree — attribute không tồn tại (thật ra là p_tree) nên global search KHÔNG BAO GIỜ lọc Processes; giờ dùng p_tree đúng.</li>
+    </ul>
+  </div>
+
+  <div class="entry">
+    <h3>Máy quét thế hệ 2 (Phase B)</h3>
+    <ul>
+      <li><b>scanner.scan_rules_parallel</b>: rule chạy đồng thời qua ThreadPoolExecutor (mặc định 4 worker, IO-bound), giữ đúng thứ tự đầu vào, lỗi 1 rule thành {"error"} không giết batch; progress_cb(done, total, label) — GUI progress bar chạy theo % thật thay vì spinner mù.</li>
+      <li><b>cached_scan_all</b>: cache in-memory TTL 5 phút cho scan hiển thị (không bao giờ dùng cho collect_paths; clean_rules gọi scanner.clear_cache() sau mọi dọn thật); nút Rescan bypass cache.</li>
+      <li><b>cleaner/exclusions.py</b>: danh sách "không bao giờ đụng" do user quản (config_dir/exclusions.txt); scan_rule + large_files tôn trọng; dialog quản lý trong tab Automation. config_dir() giờ chịu lỗi home read-only (fallback ~/.cleanboost → temp).</li>
+      <li><b>cleaner/large_files.py</b>: tìm top-N file nặng nhất vùng user (heap giới hạn, safe_walk, skip protected+exclusions), dialogLargeFiles xóa QUA QUARANTINE — không bao giờ xóa hẳn.</li>
+      <li><b>ui/treemap.py</b>: treemap slice-and-dice cho top-10 nhóm scan, bấm khối → tick nhóm + mở Details.</li>
+      <li>rules.yaml: win_deep_pattern đổi từ quét toàn ổ C:\ sang %USERPROFILE% (nhanh hơn nhiều lần, ít nhiễu; thu hồi cả ổ là việc của large-file finder).</li>
+    </ul>
+  </div>
+
+  <div class="entry">
+    <h3>Trí tuệ &amp; tự động hóa (Phase C)</h3>
+    <ul>
+      <li><b>core/advice.py</b>: đề xuất việc theo dữ liệu thật (RAM ≥85%, ổ ≤10% trống, quarantine ≥1 GB, 14 ngày chưa dọn, ≥15 app khởi động); dashboard có dải "FOR YOU, RIGHT NOW" — mỗi chip 1 nút hành động, refresh ~24s.</li>
+      <li><b>cleaner/trend.py + TrendCanvas</b>: xu hướng RAM/CPU/Disk 24h (downsample 5 phút/điểm, JSON atomic, tối đa 288 điểm), sparkline trên dashboard.</li>
+      <li><b>Health Score tự tính</b>: full=False (không scan junk) chạy lúc mở app — retry lịch sự cho tới khi busy lock rảnh (bản đầu check đúng 1 lần lúc 900ms trong lúc proc list đang load nên kẹt "--" mãi); nút Refresh score vẫn quét junk đầy đủ.</li>
+      <li><b>Before/after RAM</b> trong kết quả dọn dẹp: "RAM: 87% used before → 74% used after (−13 pts)".</li>
+      <li><b>Trang Automation</b>: lịch Chủ nhật 03:00 install/remove + status, dry-run và clean-an-toàn ngay trong GUI (level-1, quarantine-only, đúng pipeline auto_clean), báo cáo tuần, exclusions, log tail.</li>
+      <li>Quarantine: purgeExpired(14d) tự chạy nền lúc mở app + toast báo số mục đã dọn.</li>
+    </ul>
+  </div>
+
+  <div class="entry">
+    <h3>Processes + CLI (Phase D)</h3>
+    <ul>
+      <li>Cột <b>Disk I/O</b> (Process.io_counters read+write, ẩn "—" khi OS không cho đọc) và nút <b>End tree</b>: kết thúc tiến trình con trước (bottom-up), con nào là protected bị bỏ qua, parent kill force; test thật với process cha/con.</li>
+      <li><b>CLI --json</b>: status/scan/large-files/report đều có đầu ra máy đọc được; lệnh mới <code>large-files</code> và <code>report</code>.</li>
+      <li><b>cleaner/report.py</b>: tổng hợp action_log N ngày → 1 trang HTML tự chứa (cleanups, GB thu hồi thật, top rule), mở từ GUI hoặc CLI.</li>
+    </ul>
+  </div>
+
+  <div class="entry">
+    <h3>Bug trong quá trình phát triển — tự bắt được nhờ probe headless</h3>
+    <ul>
+      <li>Refactor thêm trend/advice vào _tick_dashboard.done() làm RƠI dòng self._run_bg(...) — dashboard đứng ở 0%, health kẹt "Calculating". Probe sau 12s thấy dash_ticks=None → phát hiện, sửa, probe lại thấy RAM 16% + trend ghi điểm.</li>
+      <li>ui/theme.py config_dir() gặp ~/.config không ghi được (pod test) → PermissionError khi import; thêm chuỗi fallback CLEANBOOST_CONFIG_DIR → ~/.cleanboost → temp, kèm probe ghi thử.</li>
+      <li>_theme_cfg_path bị alias nhầm vào config_dir() (trả về THƯ MỤC, không phải file theme.txt) — sửa thành join(config_dir(), "theme.txt").</li>
+    </ul>
+  </div>
+
+  <div class="entry">
+    <h3>Verification</h3>
+    <ul>
+      <li><b>207/207 test PASS</b> dưới Xvfb (172 cũ + 35 mới: parallel/cache/exclusions/large-files 15, advice/trend/report/theme-tokens/kill-tree/CLI-json 20); pyflakes sạch; compileall sạch.</li>
+      <li>Ảnh chụp light theme 1240×780 lưu preview/v213-light-{overview,processes,automation}.png — health 94/100 tự tính, gauges sống, 7 trang nav đủ, badge không tràn.</li>
+      <li>CLI smoke thật: status --json, large-files --json, report --json chạy đúng trên máy.</li>
+    </ul>
+  </div>
+
+</div>
+
+<div class="version">
   <h2>v2.12.0 — Đồng bộ visual style cho buttons, inputs, tables và dialogs</h2>
   <div class="date">2026-10-29 — User phản hồi control vẫn trông mặc định dù layout đã đổi</div>
 

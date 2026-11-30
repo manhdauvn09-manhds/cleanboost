@@ -51,7 +51,8 @@ def _clean_special(rule: dict, res: dict = None, permanent: bool = False):
                 "Use Delete permanently to run it.", 0, {})
     if kind in ("update_cache", "dism_cleanup", "dism_resetbase",
                 "orphan_apps", "hibernate_off", "old_restore_points",
-                "docker_prune", "apt_clean", "snap_old", "old_kernels"):
+                "docker_prune", "apt_clean", "snap_old", "old_kernels",
+                "delivery_opt_cache"):
         return _clean_special2(rule, res, permanent)
     if kind == "recycle_bin" and sys.platform == "win32":
         try:
@@ -139,15 +140,17 @@ def _clean_special2(rule: dict, res: dict = None, permanent: bool = False):
                         failed.append((p, msg_rm))
                         continue
                     n_del += 1
+                    freed += o.get("size", 0)
                 else:
-                    Q.put(p, rule["id"])
+                    item = Q.put(p, rule["id"])
+                    if not isinstance(item, dict) or item.get("error"):
+                        error = (item.get("error", "Quarantine move failed.")
+                                 if isinstance(item, dict)
+                                 else "Quarantine move returned no result.")
+                        failed.append((p, error))
+                        continue
                     n += 1
                     q_bytes += o.get("size", 0)
-                # "freed" counts only bytes actually gone from the disk:
-                # in Delete mode, medium-confidence folders move to
-                # quarantine (still on disk) and must NOT count.
-                if delete_for_real or not permanent:
-                    freed += o.get("size", 0)
             except OSError as e:
                 failed.append((p, str(e)))
         if permanent:
@@ -159,9 +162,8 @@ def _clean_special2(rule: dict, res: dict = None, permanent: bool = False):
             msg = f"Quarantined {n} orphan folder(s)."
         if failed:
             msg += f" ({len(failed)} error(s))"
-        stats = {"quarantined": n,
-                 "quarantined_bytes": q_bytes if permanent else freed,
-                 "deleted": n_del}
+        stats = {"quarantined": n, "quarantined_bytes": q_bytes,
+                 "deleted": n_del, "failed": failed}
         return True, msg, freed, stats
     if kind == "hibernate_off":
         ok, msg = sysclean.hibernate_off()
@@ -180,6 +182,9 @@ def _clean_special2(rule: dict, res: dict = None, permanent: bool = False):
         return ok, msg, 0, {"deleted": 0}
     if kind == "old_kernels":
         ok, msg, freed = sysclean.purge_old_kernels()
+        return ok, msg, freed, {"deleted": 0}
+    if kind == "delivery_opt_cache":
+        ok, msg, freed = sysclean.clear_delivery_optimization_cache()
         return ok, msg, freed, {"deleted": 0}
     return False, f"special '{kind}' real-clean not supported.", 0, {}
 
@@ -221,6 +226,8 @@ def _anchors_for(results: list, rule_ids: set) -> set:
         for o in res.get("orphans") or []:
             anchors.add(_anchor_of(o["path"]))
     if not anchors:
+        # An empty scan must not imply that the entire system drive's
+        # space is credited as reclaimed; there were no candidate paths.
         anchors.add("C:\\" if sys.platform == "win32" else "/")
     return anchors
 
@@ -237,6 +244,9 @@ def clean_rules(results: list, rule_ids: set, permanent: bool = False,
     summary = {"quarantined": 0, "quarantined_bytes": 0, "deleted": 0,
                "failed": [], "freed": 0, "freed_real": None,
                "restore_point": None, "specials": []}
+    # v2.13.0: disk contents changed — the display scan cache must not
+    # outlive this cleanup.
+    scanner.clear_cache()
 
     # Pre-flight: tạo restore point trước mức 2/3 trên Windows
     if level >= 2 and sys.platform == "win32":
@@ -252,6 +262,18 @@ def clean_rules(results: list, rule_ids: set, permanent: bool = False,
         rule = res["rule"]
         if rule["id"] not in rule_ids:
             continue
+        if rule.get("permanent_only") and not permanent:
+            summary["failed"].append((
+                rule["name"],
+                "This cache cannot be quarantined safely; choose permanent deletion."))
+            continue
+        if res.get("scan_errors"):
+            details = res["scan_errors"]
+            summary["failed"].append((
+                rule["name"],
+                f"Scan skipped {details['count']} inaccessible folder(s)"
+                + (f"; e.g. {details['samples'][0]}"
+                   if details.get("samples") else "")))
         if rule.get("requires_admin") and not privilege.is_admin():
             summary["failed"].append(
                 (rule["name"], "needs Admin rights — skipped"))
@@ -264,6 +286,7 @@ def clean_rules(results: list, rule_ids: set, permanent: bool = False,
             summary["quarantined"] += stats.get("quarantined", 0)
             summary["quarantined_bytes"] += stats.get("quarantined_bytes", 0)
             summary["deleted"] += stats.get("deleted", 0)
+            summary["failed"].extend(stats.get("failed", []))
             action_log.log("clean_special",
                            {"rule": rule["id"], "ok": ok, "message": msg})
             continue
@@ -277,23 +300,38 @@ def clean_rules(results: list, rule_ids: set, permanent: bool = False,
             try:
                 size = os.path.getsize(fp)
                 if permanent:
-                    os.remove(fp)
+                    ok, msg = Q.remove_path(fp)
+                    if not ok:
+                        summary["failed"].append((fp, msg))
+                        continue
                     summary["deleted"] += 1
                 else:
-                    Q.put(fp, rule["id"])
+                    item = Q.put(fp, rule["id"])
+                    if not isinstance(item, dict) or item.get("error"):
+                        error = (item.get("error", "Quarantine move failed.")
+                                 if isinstance(item, dict)
+                                 else "Quarantine move returned no result.")
+                        summary["failed"].append((fp, error))
+                        continue
                     summary["quarantined"] += 1
                     summary["quarantined_bytes"] += size
+                    # A move into quarantine stays on the same drive and
+                    # cannot count as space recovered.
+                    continue
                 summary["freed"] += size
             except OSError as e:
                 summary["failed"].append((fp, str(e)))
 
     # Đo lại sau khi dọn -> dung lượng giải phóng THỰC TẾ
     free_after = _disk_free_map(anchors)
-    real = 0
-    for a, before in free_before.items():
-        if a in free_after:
-            real += max(0, free_after[a] - before)
-    summary["freed_real"] = real
+    if any(res["rule"]["id"] in rule_ids for res in results):
+        real = 0
+        for a, before in free_before.items():
+            if a in free_after:
+                real += max(0, free_after[a] - before)
+        summary["freed_real"] = real
+    else:
+        summary["freed_real"] = 0
 
     action_log.log("clean", {
         "level": level, "permanent": permanent,
@@ -322,13 +360,13 @@ def fmt_summary(s: dict) -> str:
     if s["quarantined"]:
         lines.append(f"Moved to quarantine: {s['quarantined']} file(s) "
                      f"({fmt_gb(s['quarantined_bytes'])})")
-        lines.append("  NOTE: quarantined files still occupy disk space — NOT freed yet. "
-                     "To free space, go to Quarantine -> Delete permanently.")
+        lines.append("  NOTE: these files still occupy disk space. Go to Quarantine -> "
+                     "Delete permanently to reclaim it.")
     for sp in s["specials"]:
         icon = "✅" if sp["ok"] else "⚠️"
         lines.append(f"• {icon} {sp['rule']}: {sp['message']}")
     if s["failed"]:
-        lines.append(f"Skipped/errors: {len(s['failed'])} item(s) "
+        lines.append(f"Failed/skipped: {len(s['failed'])} item(s) "
                      f"(e.g.: {s['failed'][0][0]} — {s['failed'][0][1][:80]})")
     if not s["quarantined"] and not s["deleted"] and not s["specials"]:
         lines.append("Nothing was cleaned.")

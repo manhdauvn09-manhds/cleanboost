@@ -85,7 +85,7 @@ def download_speed(url=DOWNLOAD_URL, timeout=30):
         req = urllib.request.Request(url, headers={"User-Agent": "CleanBoost/2.4"})
         start = time.time()
         total = 0
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310 — fixed https constant, bytes discarded
             while True:
                 chunk = resp.read(256 * 1024)
                 if not chunk:

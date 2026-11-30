@@ -124,28 +124,113 @@ def prune_old_restore_points():
 
 def empty_update_cache():
     """Dọn C:\\Windows\\SoftwareDistribution\\Download: dừng wuauserv,
-    xóa file, start lại service."""
+    BITS, cryptsvc and dosvc while clearing downloaded/cache payloads,
+    then restart every service that was successfully stopped.
+
+    Does not touch SoftwareDistribution\DataStore or catroot2: those are
+    update databases/catalogs, not disposable download cache.
+    """
     if sys.platform != "win32":
         return False, "Windows only.", 0
     if not privilege.is_admin():
         return False, "Admin rights required.", 0
     dl = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
                       "SoftwareDistribution", "Download")
-    _run(["net", "stop", "wuauserv"], timeout=60)
-    freed, n = 0, 0
+    services = ("wuauserv", "bits", "cryptsvc", "dosvc")
+    stopped = []
+    service_errors = []
+    for service in services:
+        state_rc, state = _run(["sc", "query", service], timeout=20)
+        if state_rc != 0:
+            # dosvc can be absent/disabled on some editions. Do not treat
+            # an unqueryable service as proof that the payload is locked.
+            continue
+        if "RUNNING" not in state.upper():
+            continue
+        rc, out = _run(["net", "stop", service], timeout=60)
+        if rc == 0:
+            stopped.append(service)
+        else:
+            service_errors.append(f"{service}: {out.strip()[:120] or 'could not stop'}")
+    if service_errors:
+        restart_errors = []
+        for service in reversed(stopped):
+            rc, out = _run(["net", "start", service], timeout=60)
+            if rc != 0:
+                restart_errors.append(
+                    f"{service}: {out.strip()[:120] or 'restart failed'}")
+        msg = "Could not stop update services: " + "; ".join(service_errors)
+        if restart_errors:
+            msg += ". WARNING: service restart failed: " + "; ".join(restart_errors)
+        return False, msg, 0
+
+    freed, n, failed_count, failed_samples = 0, 0, 0, []
+    walk_error_count, walk_error_samples = 0, []
+
+    def on_walk_error(exc):
+        nonlocal walk_error_count
+        walk_error_count += 1
+        if len(walk_error_samples) < 8:
+            walk_error_samples.append(
+                str(getattr(exc, "filename", None) or "<unknown path>"))
+
     try:
-        for root, _d, files in safe_walk(dl):
+        for root, _d, files in safe_walk(dl, onerror=on_walk_error):
             for fn in files:
                 fp = os.path.join(root, fn)
                 try:
-                    freed += os.path.getsize(fp)
+                    size = os.path.getsize(fp)
+                    # Security audit 2026-11: clear the read-only flag so
+                    # os.remove can proceed. On Windows chmod maps to the
+                    # read-only attribute; on POSIX only owner-write is
+                    # needed (the file is unlinked immediately after, so
+                    # the permissive mask never persists).
+                    os.chmod(fp, 0o666 if os.name == "nt" else 0o200)  # nosec B103 — pre-delete flag clear, file removed on next line
                     os.remove(fp)
                     n += 1
-                except OSError:
+                    freed += size
+                except OSError as e:
+                    failed_count += 1
+                    if len(failed_samples) < 8:
+                        failed_samples.append(f"{fp}: {e}")
                     continue
     finally:
-        _run(["net", "start", "wuauserv"], timeout=60)
-    return True, f"Windows Update cache cleaned ({n} file(s)).", freed
+        restart_errors = []
+        for service in reversed(stopped):
+            rc, out = _run(["net", "start", service], timeout=60)
+            if rc != 0:
+                restart_errors.append(f"{service}: {out.strip()[:120] or 'restart failed'}")
+    msg = f"Windows download cache cleaned ({n} file(s))."
+    if failed_count:
+        msg += f" {failed_count} file(s) stayed locked/inaccessible."
+        if failed_samples:
+            msg += f" Example: {failed_samples[0]}"
+    if walk_error_count:
+        msg += f" {walk_error_count} folder(s) could not be scanned."
+        if walk_error_samples:
+            msg += f" Example: {walk_error_samples[0]}"
+    if restart_errors:
+        msg += " WARNING: service restart failed: " + "; ".join(restart_errors)
+    return not restart_errors, msg, freed
+
+
+def clear_delivery_optimization_cache():
+    """Clear only Microsoft's managed Delivery Optimization cache.
+
+    Uses the Windows Delivery Optimization cmdlet rather than deleting
+    service-owned folders by hand. Cache contents can be downloaded again.
+    """
+    if sys.platform != "win32":
+        return False, "Windows only.", 0
+    if not privilege.is_admin():
+        return False, "Admin rights required.", 0
+    rc, out = _run([
+        "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+        "Delete-DeliveryOptimizationCache -Force",
+    ], timeout=300)
+    if rc == 0:
+        return True, "Delivery Optimization cache cleared.", 0
+    return False, f"Could not clear Delivery Optimization cache: {out.strip()[:180]}", 0
 
 
 # ------------------------- Linux -------------------------

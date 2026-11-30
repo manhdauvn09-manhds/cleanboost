@@ -7,6 +7,7 @@ window. Light/dark theme with a toggle. UI language: English.
 """
 import os
 import queue
+import subprocess
 import sys
 import threading
 import time
@@ -19,11 +20,12 @@ import customtkinter as ctk  # noqa: E402
 
 from core import privilege, system_info, process_manager, memory_cleaner  # noqa: E402
 from core import health as health_mod, optimize as optimizer  # noqa: E402
-from core import startup as startup_mod  # noqa: E402
+from core import startup as startup_mod, advice  # noqa: E402
 from network import info as net_info, ports as net_ports  # noqa: E402
 from network import speed as net_speed, refresh as net_refresh  # noqa: E402
 from network import dns as net_dns, diag as net_diag, hogs as net_hogs  # noqa: E402
 from cleaner import engine, scanner, quarantine as Q  # noqa: E402
+from cleaner import large_files, exclusions, trend  # noqa: E402
 from cleaner.clean import clean_rules, fmt_summary  # noqa: E402
 from cleaner import action_log  # noqa: E402
 from safety import protected  # noqa: E402
@@ -37,41 +39,18 @@ ASSETS_DIR = os.path.join(os.path.dirname(os.path.dirname(
 LOGO_PATH = os.path.join(ASSETS_DIR, "logo.png")
 
 # ------------------------- theme -------------------------
-# Semantic palette. Every button uses an explicit (bg, text, hover)
-# triple from here — never CTk's default text color on a custom bg.
-# That default is white, which is invisible on the light theme's pale
-# secondary buttons (the "button only appears on hover" bug).
-THEMES = {
-    "dark": dict(BG="#0b1220", SIDEBAR="#0e1626", CARD="#111b2e",
-                 CARD2="#1a2740", LINE="#24344f", TXT="#e8eef9",
-                 MUT="#8ea2c4",
-                 BTN2="#1c2942", BTN2_TXT="#dde6f5", BTN2_HOV="#2b3c5e"),
-    "light": dict(BG="#f2f5fa", SIDEBAR="#ffffff", CARD="#ffffff",
-                  CARD2="#e7edf6", LINE="#d3dceb", TXT="#182234",
-                  MUT="#5a6b87",
-                  BTN2="#e3eaf5", BTN2_TXT="#182234", BTN2_HOV="#ccd8ea"),
-}
-C_ACC = "#3d7eff"          # accent for graphics / text highlights
-C_ACC_HOV = "#2f6ae8"       # hover color for accent buttons
-C_ACC_BTN = "#2b63e8"      # primary button bg (white text)
-C_ACC_BTN_HOV = "#1f4fc4"  # primary button hover
-C_ONCOLOR = "#ffffff"      # text on any colored button
-C_GRN = "#16a37a"
-C_YLW = "#d98a1f"
-C_RED = "#e5484d"
+# Single source of truth: ui/theme.py owns the palette (proposal
+# de-xuat-cai-tien-toan-dien.html §4.2). This module keeps its C_*
+# module-level names — hundreds of widgets and the AST test depend on
+# them — but every value is assigned FROM the token module, both here
+# and on every set_theme() call.
+from ui import theme as _tokens  # noqa: E402
 
-C_BG = C_SIDEBAR = C_CARD = C_CARD2 = C_LINE = C_TXT = C_MUT = ""
-C_BTN2 = C_BTN2_TXT = C_BTN2_HOV = ""
+THEMES = _tokens.THEMES
 
 
 def _theme_cfg_path():
-    if sys.platform == "win32":
-        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-        d = os.path.join(base, "CleanBoost")
-    else:
-        d = os.path.join(os.path.expanduser("~"), ".config", "cleanboost")
-    os.makedirs(d, exist_ok=True)
-    return os.path.join(d, "theme.txt")
+    return os.path.join(_tokens.config_dir(), "theme.txt")
 
 
 def _load_theme():
@@ -91,6 +70,7 @@ def set_theme(mode):
     C_BG, C_SIDEBAR, C_CARD = t["BG"], t["SIDEBAR"], t["CARD"]
     C_CARD2, C_LINE, C_TXT, C_MUT = t["CARD2"], t["LINE"], t["TXT"], t["MUT"]
     C_BTN2, C_BTN2_TXT, C_BTN2_HOV = t["BTN2"], t["BTN2_TXT"], t["BTN2_HOV"]
+    _tokens.sync(mode)
     ctk.set_appearance_mode(mode)
     try:
         with open(_theme_cfg_path(), "w", encoding="utf-8") as f:
@@ -99,52 +79,31 @@ def set_theme(mode):
         pass
 
 
+C_ACC = _tokens.ACCENTS["ACC"]
+C_ACC_HOV = _tokens.ACCENTS["ACC_HOV"]
+C_ACC_BTN = _tokens.ACCENTS["ACC_BTN"]
+C_ACC_BTN_HOV = _tokens.ACCENTS["ACC_BTN_HOV"]
+C_ONCOLOR = _tokens.ACCENTS["ONCOLOR"]
+C_GRN = _tokens.ACCENTS["GRN"]
+C_YLW = _tokens.ACCENTS["YLW"]
+C_RED = _tokens.ACCENTS["RED"]
+C_DANGER = _tokens.ACCENTS["DANGER"]
+C_DANGER_HOV = _tokens.ACCENTS["DANGER_HOV"]
+C_OK = _tokens.ACCENTS["OK"]
+C_OK_HOV = _tokens.ACCENTS["OK_HOV"]
+
+C_BG = C_SIDEBAR = C_CARD = C_CARD2 = C_LINE = C_TXT = C_MUT = ""
+C_BTN2 = C_BTN2_TXT = C_BTN2_HOV = ""
+
 set_theme(_load_theme())
 ctk.set_default_color_theme("blue")
 
-# v2.10.0: CustomTkinter only recolors widgets whose colors came from
-# theme-color NAMES — widgets built with literal C_* hex values keep the
-# old palette after set_theme(), so the theme toggle used to change the
-# globals but left every existing widget painted in the old colors. This
-# bidirectional map translates any known palette value (old + new, dark +
-# light) to its counterpart in the OTHER theme so _repaint_theme() can
-# walk the widget tree and actually flip the colors.
-_THEME_ROLES = {
-    "bg":        (("#0e1117", "#0b1220"), ("#edf0f5", "#f2f5fa")),
-    "sidebar":   (("#141926", "#0e1626"), ("#ffffff", "#ffffff")),
-    "card":      (("#1a2030", "#111b2e"), ("#ffffff", "#ffffff")),
-    "card2":     (("#232c42", "#1a2740"), ("#dfe5ef", "#e7edf6")),
-    "line":      (("#2a3348", "#24344f"), ("#c3ccdd", "#d3dceb")),
-    "txt":       (("#e8edf7", "#e8eef9"), ("#17202f", "#182234")),
-    "mut":       (("#9aa7c2", "#8ea2c4"), ("#4b5b76", "#5a6b87")),
-    "btn2":      (("#232c42", "#1c2942"), ("#dbe3f0", "#e3eaf5")),
-    "btn2_txt":  (("#e8edf7", "#dde6f5"), ("#17202f", "#182234")),
-    "btn2_hov":  (("#33405f", "#2b3c5e"), ("#c2cfe4", "#ccd8ea")),
-    "acc":       (("#4f8cff", "#3d7eff"), ("#4f8cff", "#3d7eff")),
-    "acc_hov":   (("#3b78f0", "#2f6ae8"), ("#3b78f0", "#2f6ae8")),
-    "acc_btn":   (("#2563eb", "#2b63e8"), ("#2563eb", "#2b63e8")),
-    "acc_btn_hov": (("#1d4ed8", "#1f4fc4"), ("#1d4ed8", "#1f4fc4")),
-    "grn":       (("#1a9e6b", "#16a37a"), ("#1a9e6b", "#16a37a")),
-    "ylw":       (("#b8860b", "#d98a1f"), ("#b8860b", "#d98a1f")),
-    "red":       (("#e05252", "#e5484d"), ("#e05252", "#e5484d")),
-    "danger":    (("#b91c1c", "#c53030"), ("#b91c1c", "#c53030")),
-    "danger_hov": (("#991b1b", "#a52626"), ("#991b1b", "#a52626")),
-    "ok":        (("#047857", "#0e9f6e"), ("#047857", "#0e9f6e")),
-    "ok_hov":    (("#065f46", "#0b7f57"), ("#065f46", "#0b7f57")),
-}
-
-
-def _build_theme_remap():
-    remap = {}
-    for _role, (darks, lights) in _THEME_ROLES.items():
-        for c in darks:
-            remap[c] = lights[1]
-        for c in lights:
-            remap[c] = darks[1]
-    return remap
-
-
-_THEME_REMAP = _build_theme_remap()
+# v2.10.0 repaint map — now owned by ui/theme.py (see module docstring
+# there). Historic palette values map to the LATEST value of the other
+# mode, so palette upgrades cannot strand old colors.
+_THEME_ROLES = _tokens._THEME_ROLES
+_build_theme_remap = _tokens.build_theme_remap
+_THEME_REMAP = _tokens.THEME_REMAP
 
 
 def _pick_font(candidates):
@@ -273,14 +232,14 @@ def _dark_tree(parent):
     except Exception:  # noqa: BLE001
         pass
     style.configure("Treeview", background=C_CARD, foreground=C_TXT,
-                    fieldbackground=C_CARD, rowheight=32, borderwidth=0,
-                    font=(FONT, 10))
+                    fieldbackground=C_CARD, rowheight=_tokens.ROW_HEIGHT,
+                    borderwidth=0, font=(FONT, 10))
     style.configure("Treeview.Heading", background=C_CARD2,
                     foreground=C_MUT, relief="flat", font=(FONT, 9, "bold"),
-                    padding=(10, 9))
+                    padding=(10, 6))
     style.map("Treeview", background=[("selected", C_ACC_BTN)],
               foreground=[("selected", "#ffffff")])
-    style.configure("Treeview", rowheight=32)
+    style.configure("Treeview", rowheight=_tokens.ROW_HEIGHT)
     style.configure("TCombobox", fieldbackground=C_CARD, background=C_CARD2,
                     foreground=C_TXT, arrowcolor=C_MUT, bordercolor=C_LINE,
                     lightcolor=C_LINE, darkcolor=C_LINE, padding=7)
@@ -413,6 +372,52 @@ class RingGauge(tk.Canvas):
         if subtitle and not compact:
             self.create_text(cx, cy + 38, text=subtitle,
                              fill=C_MUT, font=(FONT, 10))
+
+
+class TrendCanvas(tk.Canvas):
+    """24h RAM/CPU/disk sparkline (v2.13.0). Plain-canvas, no deps.
+
+    Draws one polyline per series over the shared 0-100% scale; RAM is
+    emphasized. Empty history renders a quiet placeholder line.
+    """
+
+    SERIES = ((1, "ram", "#2b63e8", 2), (2, "cpu", "#0e9f6e", 1),
+              (3, "disk", "#d98a1f", 1))
+
+    def __init__(self, parent, height=64, **kw):
+        super().__init__(parent, height=height, highlightthickness=0,
+                         bg=kw.pop("bg", "#ffffff"), **kw)
+        self.bind("<Configure>", lambda _e: self.redraw())
+
+    def redraw(self):
+        self.delete("all")
+        w = self.winfo_width()
+        h = self.winfo_height()
+        if w < 60 or h < 30:
+            return
+        pts = trend.points()
+        pad = 4
+        # horizontal guides at 25/50/75%
+        for frac in (0.25, 0.5, 0.75):
+            y = pad + (h - 2 * pad) * frac
+            self.create_line(pad, y, w - pad, y,
+                             fill="#e3e9f3", width=1)
+        if len(pts) < 2:
+            self.create_text(
+                w // 2, h // 2, fill="#5a6b87", font=(FONT, 9),
+                text="Sampling… the line appears as the app keeps running")
+            return
+        t0, t1 = pts[0][0], pts[-1][0]
+        span = max(1.0, t1 - t0)
+        for col, name, color, width in self.SERIES:
+            coords = []
+            for p in pts:
+                x = pad + (w - 2 * pad) * ((p[0] - t0) / span)
+                y = pad + (h - 2 * pad) * (1 - max(0, min(100, p[col])) / 100)
+                coords += [x, y]
+            if len(coords) >= 4:
+                self.create_line(*coords, fill=color, width=width,
+                                 smooth=True)
 
 
 class HealthRing(tk.Canvas):
@@ -802,6 +807,194 @@ class ResultDialog(ctk.CTkToplevel):
                       command=self.destroy).pack(pady=(0, 14))
 
 
+class LargeFilesDialog(ctk.CTkToplevel):
+    """Top largest files with one-click quarantine (v2.13.0).
+
+    Deletion goes through the standard quarantine pipeline — this
+    dialog never deletes anything permanently.
+    """
+
+    def __init__(self, master, result, on_done):
+        super().__init__(master)
+        self.title("Find large files")
+        self.geometry("720x520")
+        _make_modal(self, master)
+        self._on_done = on_done
+        self._vars = {}
+        files = result.get("files", [])
+        total = sum(f["size"] for f in files)
+        ctk.CTkLabel(self, text="Largest files in your user area",
+                     font=(FONT, 15, "bold")).pack(pady=(14, 2))
+        ctk.CTkLabel(self,
+                     text=f"{len(files)} file(s) over 100 MB — "
+                          f"{_fmt_size(total)} total. Tick what you no "
+                          f"longer need; everything goes to QUARANTINE "
+                          f"(restorable).",
+                     font=(FONT, 11), text_color=C_MUT,
+                     wraplength=660, justify="left").pack(pady=(0, 8))
+        frm = ctk.CTkScrollableFrame(self)
+        frm.pack(fill="both", expand=True, padx=14, pady=6)
+        for f in files:
+            var = tk.BooleanVar(value=False)
+            row = ctk.CTkFrame(frm, fg_color="transparent")
+            row.pack(fill="x", pady=2)
+            ctk.CTkCheckBox(
+                row, text=f"{f['path']}   ({_fmt_size(f['size'])})",
+                variable=var, font=(MONO, 11),
+                wraplength=560).pack(anchor="w", padx=6)
+            self._vars[f["path"]] = (var, f["size"])
+        row = ctk.CTkFrame(self, fg_color="transparent")
+        row.pack(fill="x", padx=14, pady=12)
+        self._msg = ctk.CTkLabel(row, text="", font=(FONT, 11),
+                                 text_color=C_MUT)
+        self._msg.pack(side="left")
+        ctk.CTkButton(row, corner_radius=10, text="Quarantine selected",
+                      fg_color=C_ACC_BTN, text_color=C_ONCOLOR,
+                      hover_color=C_ACC_BTN_HOV,
+                      command=self._quarantine).pack(side="right", padx=4)
+        ctk.CTkButton(row, corner_radius=10, text="Close",
+                      fg_color=C_BTN2, text_color=C_BTN2_TXT,
+                      hover_color=C_BTN2_HOV,
+                      command=self.destroy).pack(side="right", padx=4)
+
+    def _quarantine(self):
+        targets = [p for p, (v, _s) in self._vars.items() if v.get()]
+        if not targets:
+            return
+        for w in self.winfo_children():
+            try:
+                if isinstance(w, ctk.CTkButton):
+                    w.configure(state="disabled")
+            except Exception:  # noqa: BLE001
+                pass
+        self._msg.configure(text="Moving to quarantine…")
+
+        def work():
+            n, msgs = 0, []
+            for p in targets:
+                try:
+                    item = Q.put(p, rule_id="large_files")
+                    if isinstance(item, dict) and not item.get("error"):
+                        n += 1
+                        action_log.log("large_file_quarantine",
+                                       {"path": p, "ok": True})
+                    else:
+                        err = item.get("error", "?") if isinstance(
+                            item, dict) else "?"
+                        msgs.append(f"! {p}: {err}")
+                except Exception as e:  # noqa: BLE001
+                    msgs.append(f"! {p}: {e}")
+            return n, msgs
+
+        def done(res):
+            try:
+                if not self.winfo_exists():
+                    return
+            except Exception:  # noqa: BLE001
+                return
+            if isinstance(res, Exception):
+                self._msg.configure(text=f"Error: {res}")
+                return
+            n, msgs = res
+            if n:
+                for p, (v, _s) in list(self._vars.items()):
+                    if v.get() and p not in [m.split(":")[0][2:]
+                                             for m in msgs]:
+                        v.set(False)
+            self._msg.configure(
+                text=(f"Moved {n} file(s) to quarantine."
+                      + (" Some failed:" + "; ".join(msgs[:2])
+                         if msgs else "")))
+            cb = self._on_done
+            if n and cb:
+                try:
+                    cb(n)
+                except Exception:  # noqa: BLE001
+                    pass
+
+        app = self.master
+        while getattr(app, "master", None) is not None:
+            app = app.master
+        threading.Thread(target=self._worker(app, work, done),
+                         daemon=True).start()
+
+    def _worker(self, app, work, done):
+        def run():
+            try:
+                res = work()
+            except Exception as e:  # noqa: BLE001
+                res = e
+            _post_ui(self, lambda: done(res))
+        return run
+
+
+class ExclusionsDialog(ctk.CTkToplevel):
+    """User exclusion editor (v2.13.0): folders CleanBoost never touches."""
+
+    def __init__(self, master):
+        super().__init__(master)
+        self.title("Exclusions — never touch these folders")
+        self.geometry("640x460")
+        _make_modal(self, master)
+        ctk.CTkLabel(self, text="Folders CleanBoost will NEVER scan or "
+                                "clean (on top of built-in protected paths):",
+                     font=(FONT, 13, "bold"), wraplength=580,
+                     justify="left").pack(anchor="w", padx=16,
+                                          pady=(16, 8))
+        self.listbox = tk.Listbox(self, font=(MONO, 11), height=12,
+                                  activestyle="dotbox")
+        self.listbox.pack(fill="both", expand=True, padx=16, pady=6)
+        row = ctk.CTkFrame(self, fg_color="transparent")
+        row.pack(fill="x", padx=16, pady=(0, 6))
+        self.path_var = tk.StringVar()
+        self.entry = ctk.CTkEntry(row, width=430, height=32,
+                                  textvariable=self.path_var,
+                                  placeholder_text="Folder to exclude…")
+        self.entry.pack(side="left", padx=(0, 8))
+        ctk.CTkButton(row, text="Add", width=90, height=32,
+                      corner_radius=8, fg_color=C_ACC_BTN,
+                      text_color=C_ONCOLOR, hover_color=C_ACC_BTN_HOV,
+                      command=self._add).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(row, text="Remove selected", width=130, height=32,
+                      corner_radius=8, fg_color="#c53030",
+                      text_color=C_ONCOLOR, hover_color="#a52626",
+                      command=self._remove).pack(side="left")
+        self.msg = ctk.CTkLabel(self, text="", font=(FONT, 11),
+                                text_color=C_MUT, wraplength=580,
+                                justify="left")
+        self.msg.pack(anchor="w", padx=16, pady=(0, 12))
+        ctk.CTkButton(self, text="Close", width=110, corner_radius=8,
+                      fg_color=C_BTN2, text_color=C_BTN2_TXT,
+                      hover_color=C_BTN2_HOV,
+                      command=self.destroy).pack(pady=(0, 14))
+        self._reload()
+
+    def _reload(self):
+        self.listbox.delete(0, "end")
+        for item in exclusions.list_exclusions():
+            self.listbox.insert("end", item)
+
+    def _add(self):
+        ok, msg = exclusions.add_exclusion(self.path_var.get())
+        self.msg.configure(
+            text=msg, text_color=C_GRN if ok else C_RED)
+        if ok:
+            self.path_var.set("")
+        self._reload()
+
+    def _remove(self):
+        sel = self.listbox.curselection()
+        if not sel:
+            self.msg.configure(text="Select an entry to remove.",
+                               text_color=C_YLW)
+            return
+        ok, msg = exclusions.remove_exclusion(
+            self.listbox.get(sel[0]))
+        self.msg.configure(text=msg,
+                           text_color=C_GRN if ok else C_RED)
+        self._reload()
+
+
 class EmergencyDialog(ctk.CTkToplevel):
     """Pick apps to kill for emergency RAM release."""
 
@@ -1020,9 +1213,10 @@ PAGES = [
     ("quar", "Quarantine"),
     ("net", "Network"),
     ("startup", "Startup"),
+    ("auto", "Automation"),
 ]
 PAGE_ICONS = {"dash": "📊", "proc": "⚙️", "clean": "🧹", "quar": "📦",
-              "net": "🌐", "startup": "🚀"}
+              "net": "🌐", "startup": "🚀", "auto": "⏱"}
 
 # Phase 3 (UI revamp): the sidebar is grouped into 3 sections by purpose
 # instead of a flat list of 6 nav buttons. Each entry is (group, key).
@@ -1031,7 +1225,7 @@ PAGE_ICONS = {"dash": "📊", "proc": "⚙️", "clean": "🧹", "quar": "📦",
 PAGE_GROUPS = [
     ("MONITOR", [("dash", "Overview"), ("proc", "Processes"), ("net", "Network")]),
     ("CLEANUP", [("clean", "Disk Cleaner"), ("quar", "Quarantine")]),
-    ("SYSTEM", [("startup", "Startup")]),
+    ("SYSTEM", [("startup", "Startup"), ("auto", "Automation")]),
 ]
 
 # v2.10.0: one-line descriptor under the page title in the top bar.
@@ -1042,6 +1236,7 @@ PAGE_SUBTITLES = {
     "quar": "Everything CleanBoost quarantined — restore or delete for good",
     "net": "Diagnose and repair your network connection",
     "startup": "Apps that launch with Windows — disable or re-enable",
+    "auto": "Scheduled cleanup, safe defaults, weekly report — no terminal needed",
 }
 
 
@@ -1085,6 +1280,30 @@ class App(ctk.CTk):
         self._refresh_proc()
         self._refresh_quarantine()
         self._refresh_sidebar_badges()  # Phase 3: populate sidebar badges
+        # v2.13.0: quarantine retention is real — items over 14 days are
+        # purged quietly at startup (their data still lives in the log).
+        def prune_work():
+            return Q.purge_expired(Q.RETENTION_DAYS)
+
+        def prune_done(res):
+            if isinstance(res, Exception) or not res:
+                return
+            n, _bytes = res
+            if n:
+                try:
+                    self._refresh_quarantine()
+                    self._refresh_sidebar_badges()
+                    self.show_toast(
+                        f"Quarantine housekeeping: removed {n} item(s) "
+                        f"older than {Q.RETENTION_DAYS} days.", ms=6000)
+                except Exception:  # noqa: BLE001
+                    pass
+        self._run_bg([], prune_work, done=prune_done, status=None,
+                     quiet=True)
+        # v2.13.0: health is a state, not an action — compute a fast score
+        # (no junk scan) right after the UI settles.
+        self.after(900, self._refresh_health_auto)
+        self.after(1400, self._refresh_advice)
 
     # ------------------------- busy guard -------------------------
     def _run_bg(self, buttons, work, done=None, status: "str | None" = "Working...",
@@ -1540,9 +1759,9 @@ class App(ctk.CTk):
         self.search_var.trace_add("write",
                                   lambda *_: self._on_search_changed())
         search_entry = ctk.CTkEntry(
-            srch, textvariable=self.search_var, width=210, height=34,
+            srch, textvariable=self.search_var, width=236, height=34,
             border_width=0, fg_color="transparent",
-            placeholder_text="Search this workspace",
+            placeholder_text="Search…",
             font=(FONT, 12), corner_radius=9)
         search_entry.pack(side="left", padx=10)
         ctk.CTkLabel(srch, text="⌕", font=(FONT, 20),
@@ -1590,15 +1809,20 @@ class App(ctk.CTk):
         for grp, entries in PAGE_GROUPS:
             group = ctk.CTkFrame(self._sidebar_container,
                                  fg_color="transparent")
-            group.pack(side="left", padx=(0, 14))
+            group.pack(side="left", padx=(0, 10))
             ctk.CTkLabel(group, text=grp.title(), font=(FONT, 8, "bold"),
                          text_color=C_MUT).pack(anchor="w", padx=(8, 0))
             buttons = ctk.CTkFrame(group, fg_color="transparent")
             buttons.pack(anchor="w")
             for key, label in entries:
+                # v2.13.0: pages that carry a numeric badge get extra
+                # width so the badge never clips the label (the "20"
+                # badge used to overflow the pill edge). Widths stay
+                # compact so all 7 pages fit a 980px window.
+                extra = 26 if key in ("proc", "quar") else 0
                 b = ctk.CTkButton(
                     buttons, text=f"{PAGE_ICONS[key]}  {label}",
-                    height=30, width=max(112, len(label) * 9 + 68),
+                    height=30, width=max(100, len(label) * 8 + 52 + extra),
                     font=(FONT, 11, "bold"), anchor="center",
                     fg_color="transparent", text_color=C_MUT,
                     hover_color=C_BTN2_HOV, corner_radius=7,
@@ -1640,6 +1864,7 @@ class App(ctk.CTk):
         self._build_quarantine(self._pages["quar"][0])
         self._build_network(self._pages["net"][0])
         self._build_startup(self._pages["startup"][0])
+        self._build_automation(self._pages["auto"][0])
 
         # status bar
         sb = ctk.CTkFrame(main, fg_color=C_SIDEBAR, height=30, corner_radius=0)
@@ -1728,15 +1953,21 @@ class App(ctk.CTk):
 
     def _on_search_changed(self):
         """Phase 3 #search: filter rows on the current page for terms
-        typed into the global search bar. Currently drives the
-        Processes and Quarantine tables; future tabs can subscribe."""
+        typed into the global search bar. Drives the Processes and
+        Quarantine tables.
+
+        v2.13.0: the Processes branch checked `self.proc_tree`, an
+        attribute that never existed (the real tree is `p_tree`), so the
+        global search silently never filtered processes. With the
+        duplicate per-page search box removed this is now the ONE search.
+        """
         q = self.search_var.get().strip().lower()
         # Apply to the visible page only.
         for key, (w, _label) in self._pages.items():
             if not w.winfo_ismapped():
                 continue
-            if key == "proc" and hasattr(self, "proc_tree"):
-                tree = self.proc_tree
+            if key == "proc" and hasattr(self, "p_tree"):
+                tree = self.p_tree
                 for iid in tree.get_children():
                     name = (tree.item(iid, "text") or "").lower()
                     tags = " ".join(str(t) for t in
@@ -1847,7 +2078,7 @@ class App(ctk.CTk):
     def _build_dashboard(self, page):
         page.grid_columnconfigure((0, 1, 2, 3), weight=1, uniform="dash")
         page.grid_columnconfigure(4, weight=2, uniform="dash")
-        page.grid_rowconfigure(6, weight=1)
+        page.grid_rowconfigure(8, weight=1)
 
         self.d_banner = ctk.CTkLabel(page, text="", fg_color="#7f1d1d",
                                      corner_radius=8, text_color="#ffffff",
@@ -1936,7 +2167,7 @@ class App(ctk.CTk):
         self.health_score_lbl.grid(row=1, column=1, sticky="sw",
                                    padx=(2, 12), pady=(7, 0))
         self.health_break_lbl = ctk.CTkLabel(
-            health, text="Refresh to check system health.", font=(FONT, 10),
+            health, text="Calculating automatically…", font=(FONT, 10),
             text_color=C_MUT, anchor="w", wraplength=280, justify="left")
         self.health_break_lbl.grid(row=2, column=1, sticky="nw",
                                    padx=(2, 12), pady=(2, 0))
@@ -1949,7 +2180,8 @@ class App(ctk.CTk):
             health, text="Refresh score", height=28, width=118,
             fg_color=C_BTN2, text_color=C_BTN2_TXT,
             hover_color=C_BTN2_HOV, font=(FONT, 10, "bold"),
-            corner_radius=7, command=self._refresh_health)
+            corner_radius=7,
+            command=lambda: self._refresh_health(full=True))
         self.health_refresh_btn.grid(row=4, column=1, sticky="w",
                                      padx=(2, 12), pady=(2, 9))
 
@@ -1991,10 +2223,36 @@ class App(ctk.CTk):
             font=(FONT, 10, "bold"), corner_radius=7, command=self._light)
         self.light_btn.pack(anchor="w", padx=16, pady=(7, 9))
 
+        # v2.13.0: data-driven recommended actions (core/advice.py).
+        # Rebuilt from live numbers every ~24s; each chip is one click.
+        self.advice_box = ctk.CTkFrame(page, fg_color="transparent")
+        self.advice_box.grid(row=5, column=0, columnspan=5, sticky="ew",
+                             pady=(0, 8))
+        ctk.CTkLabel(self.advice_box, text="FOR YOU, RIGHT NOW",
+                     font=(FONT, 9, "bold"), text_color=C_MUT,
+                     anchor="w").pack(anchor="w", pady=(0, 4))
+
+        # v2.13.0: 24h RAM/CPU/disk trend sparkline (cleaner/trend.py).
+        trend_card = ctk.CTkFrame(page, fg_color=C_CARD, corner_radius=12,
+                                  border_width=1, border_color=C_LINE)
+        trend_card.grid(row=6, column=0, columnspan=5, sticky="ew",
+                        pady=(0, 12))
+        trend_head = ctk.CTkFrame(trend_card, fg_color="transparent")
+        trend_head.pack(fill="x", padx=12, pady=(8, 0))
+        ctk.CTkLabel(trend_head, text="LAST 24 HOURS",
+                     font=(FONT, 9, "bold"),
+                     text_color=C_MUT).pack(side="left")
+        ctk.CTkLabel(trend_head,
+                     text="— RAM    — CPU    — Disk used",
+                     font=(FONT, 9), text_color=C_MUT).pack(
+            side="right")
+        self.trend_canvas = TrendCanvas(trend_card, height=64)
+        self.trend_canvas.pack(fill="x", padx=10, pady=(2, 8))
+
         # Process snapshot is a single, legible work area rather than two
         # equal-height text boxes competing with the system summary.
         process_head = ctk.CTkFrame(page, fg_color="transparent")
-        process_head.grid(row=5, column=0, columnspan=5, sticky="ew",
+        process_head.grid(row=7, column=0, columnspan=5, sticky="ew",
                           pady=(0, 5))
         ctk.CTkLabel(process_head, text="RESOURCE-HEAVY PROCESSES",
                      font=(FONT, 9, "bold"), text_color=C_MUT,
@@ -2010,7 +2268,7 @@ class App(ctk.CTk):
         self.top_refresh_btn.pack(side="right")
 
         tables = ctk.CTkFrame(page, fg_color="transparent")
-        tables.grid(row=6, column=0, columnspan=5, sticky="nsew")
+        tables.grid(row=8, column=0, columnspan=5, sticky="nsew")
         tables.grid_columnconfigure((0, 1), weight=1, uniform="tables")
         t1 = ctk.CTkFrame(tables, fg_color=C_CARD, corner_radius=11,
                           border_width=1, border_color=C_LINE)
@@ -2077,6 +2335,17 @@ class App(ctk.CTk):
                     self.d_banner.grid_forget()
             except Exception:  # noqa: BLE001
                 pass
+            # v2.13.0: feed the 24h trend (downsampled, persisted) and
+            # redraw the sparkline when Overview is visible.
+            try:
+                trend.add_sample(time.time(), mem["percent"], min(cpu, 100),
+                                 disk["percent"], persist=False)
+                if self._dash_ticks_seen() % 30 == 0:
+                    trend.save()  # ~every minute, off the UI hot path
+                if self._pages["dash"][0].winfo_ismapped():
+                    self.trend_canvas.redraw()
+            except Exception:  # noqa: BLE001
+                pass
             # v2.7.0: refresh the Top-10 panel every ~20s while Overview is
             # on screen and nothing else is running.
             self._dash_ticks = getattr(self, "_dash_ticks", 0) + 1
@@ -2086,7 +2355,61 @@ class App(ctk.CTk):
                         self._refresh_top()
                 except Exception:  # noqa: BLE001
                     pass
+            # v2.13.0: refresh recommended actions every ~24s.
+            if self._dash_ticks % 12 == 0 and not self._busy:
+                self._refresh_advice()
             self.after(2000, self._tick_dashboard)
+
+        # v2.13.0 FIX: the refactor that added trend/advice to done()
+        # accidentally dropped the line that STARTS the sampler — the
+        # dashboard froze at 0% and health stayed "Calculating…".
+        self._run_bg([], work, done=done, status=None, quiet=True)
+
+    def _dash_ticks_seen(self):
+        return getattr(self, "_dash_ticks", 0)
+
+    def _refresh_advice(self):
+        """Rebuild the 'For you, right now' chips from live numbers."""
+        def work():
+            return advice.collect_live_advice()
+
+        def done(items):
+            if isinstance(items, Exception) or getattr(self, "_closing",
+                                                       False):
+                return
+            for w in self.advice_box.winfo_children():
+                if isinstance(w, ctk.CTkFrame):
+                    w.destroy()
+            if not items:
+                quiet = ctk.CTkLabel(
+                    self.advice_box, text="Everything looks healthy — "
+                     "nothing needs attention right now.",
+                    font=(FONT, 11), text_color=C_MUT, anchor="w")
+                quiet.pack(anchor="w", padx=2)
+                return
+            row = ctk.CTkFrame(self.advice_box, fg_color="transparent")
+            row.pack(anchor="w", fill="x")
+            actions = {"emergency_ram": self._emergency,
+                       "disk_low": lambda: self._show_page("clean"),
+                       "junk_ready": lambda: self._show_page("clean"),
+                       "quarantine_big": lambda: self._show_page("quar"),
+                       "never_cleaned": self._optimize,
+                       "clean_stale": self._optimize,
+                       "startup_heavy": lambda: self._show_page("startup")}
+            for item in items[:4]:
+                act = actions.get(item["id"],
+                                  lambda: self._show_page("dash"))
+                btn = ctk.CTkButton(
+                    row, text=f"•  {item['title']}",
+                    height=30, corner_radius=8, font=(FONT, 11, "bold"),
+                    fg_color=_tokens.soft("ACC2"), text_color=C_ACC,
+                    hover_color=C_BTN2_HOV, command=act)
+                btn.pack(side="left", padx=(0, 8))
+            detail = items[0].get("detail", "")
+            if detail:
+                ctk.CTkLabel(row, text=detail, font=(FONT, 10),
+                             text_color=C_MUT, wraplength=380,
+                             justify="left").pack(side="left", padx=(4, 0))
 
         self._run_bg([], work, done=done, status=None, quiet=True)
 
@@ -2170,17 +2493,43 @@ class App(ctk.CTk):
                 pass
 
     # ------------------------- Health Score + Optimize (v2.4) -------------------------
-    def _refresh_health(self):
+    def _refresh_health_auto(self, attempt=0):
+        """Fast health refresh that waits its turn for the busy lock.
+
+        v2.13.0 FIX: the first version checked `not self._busy` once,
+        900ms after startup — right while the first process list was
+        still loading — gave up silently, and the score stayed "--"
+        forever. Now it retries politely (up to ~30s) until the lock
+        is free, then runs the fast (no-scan) computation.
+        """
+        if getattr(self, "_closing", False):
+            return
+        if self._busy:
+            if attempt < 20:
+                self.after(1500, lambda: self._refresh_health_auto(attempt + 1))
+            return
+        self._refresh_health(full=False)
+
+    def _refresh_health(self, full=True):
+        """Health score, auto-computed (v2.13.0).
+
+        full=False (auto): no junk scan — the health formula accepts
+        junk=None and scores RAM/disk/startup/last-clean in under a
+        second, so the score is alive on every app start instead of
+        waiting for a button. full=True ("Refresh score" button) adds
+        the level-1 junk scan on top.
+        """
         self.health_break_lbl.configure(text="Calculating...")
         self.health_suggest_lbl.configure(text="")
 
         def work():
-            # Junk size comes from a level-1 scan (no path list needed).
-            junk = 0
-            for res in [scanner.scan_rule(r) for r in engine.rules_for(1)]:
-                if not res.get("error"):
-                    junk += res.get("size", 0)
-            return health_mod.compute_health(junk_bytes=junk)
+            if full:
+                junk = 0
+                for res in [scanner.scan_rule(r) for r in engine.rules_for(1)]:
+                    if not res.get("error"):
+                        junk += res.get("size", 0)
+                return health_mod.compute_health(junk_bytes=junk)
+            return health_mod.compute_health(junk_bytes=None)
 
         def done(res):
             if isinstance(res, Exception):
@@ -2245,10 +2594,8 @@ class App(ctk.CTk):
     def _build_processes(self, page):
         top = ctk.CTkFrame(page, fg_color="transparent")
         top.pack(fill="x", pady=(0, 8))
-        self.p_search = ctk.CTkEntry(top, placeholder_text="Search processes...",
-                                    width=300, height=36)
-        self.p_search.pack(side="left", padx=(0, 8))
-        self.p_search.bind("<KeyRelease>", lambda _e: self._fill_proc())
+        # v2.13.0: the per-page search box is gone — the topbar search is
+        # the single search for the visible page (see _on_search_changed).
         self.p_refresh_btn = ctk.CTkButton(top, corner_radius=10, text="Refresh", width=110, height=36,
                                            fg_color=C_BTN2, text_color=C_BTN2_TXT, hover_color=C_BTN2_HOV,
                                            command=self._refresh_proc)
@@ -2257,16 +2604,18 @@ class App(ctk.CTk):
         self.p_count.pack(side="left", padx=12)
 
         self.p_tree = _dark_tree(page)
-        self.p_tree["columns"] = ("ram", "cpu", "user", "name")
+        self.p_tree["columns"] = ("ram", "cpu", "io", "user", "name")
         self.p_tree.heading("#0", text="PID", command=lambda: self._sort_proc("pid"))
         self.p_tree.heading("ram", text="RAM", command=lambda: self._sort_proc("rss"))
         self.p_tree.heading("cpu", text="CPU %", command=lambda: self._sort_proc("cpu"))
+        self.p_tree.heading("io", text="Disk I/O")
         self.p_tree.heading("user", text="User")
         self.p_tree.heading("name", text="Process name")
         self.p_tree.column("#0", width=90)
         self.p_tree.column("ram", width=110)
         self.p_tree.column("cpu", width=90)
-        self.p_tree.column("user", width=150)
+        self.p_tree.column("io", width=100)
+        self.p_tree.column("user", width=130)
         self.p_tree.pack(fill="both", expand=True, pady=(0, 8))
 
         row = ctk.CTkFrame(page, fg_color="transparent")
@@ -2277,7 +2626,13 @@ class App(ctk.CTk):
         self.p_fkill_btn = ctk.CTkButton(row, corner_radius=10, text="Force kill", height=36,
                                          fg_color="#c53030", text_color=C_ONCOLOR, hover_color="#a52626",
                                          command=lambda: self._kill_selected(True))
-        self.p_fkill_btn.pack(side="left")
+        self.p_fkill_btn.pack(side="left", padx=(0, 8))
+        # v2.13.0: kill a stubborn app AND its children in one click.
+        self.p_ktree_btn = ctk.CTkButton(row, corner_radius=10, text="End tree", height=36,
+                                         fg_color=C_BTN2, text_color=C_BTN2_TXT,
+                                         hover_color=C_BTN2_HOV,
+                                         command=lambda: self._kill_selected(False, tree=True))
+        self.p_ktree_btn.pack(side="left")
         ctk.CTkLabel(row, text="(!) = sensitive, asks first. Dangerous system processes are hidden.",
                      text_color=C_MUT, font=(FONT, 11)).pack(side="left", padx=14)
         self.p_msg = ctk.CTkLabel(page, text="", text_color=C_MUT, font=(FONT, 12))
@@ -2316,7 +2671,7 @@ class App(ctk.CTk):
         self._fill_proc()
 
     def _fill_proc(self):
-        q = (self.p_search.get() or "").lower()
+        q = self.search_var.get().strip().lower()
         for i in self.p_tree.get_children():
             self.p_tree.delete(i)
         n = 0
@@ -2325,14 +2680,17 @@ class App(ctk.CTk):
                 continue
             n += 1
             tag = "warn" if r["state"] == "warn" else ""
+            io_txt = (_fmt_size(r["io"])
+                      if isinstance(r.get("io"), (int, float)) else "—")
             self.p_tree.insert("", "end", iid=str(r["pid"]), text=str(r["pid"]),
                                values=(f"{r['rss']/GB:.1f} GB", f"{r['cpu']:.1f}",
-                                       r["user"], r["name"] + (" (!)" if tag else "")),
+                                       io_txt, r["user"],
+                                       r["name"] + (" (!)" if tag else "")),
                                tags=(tag,))
         self.p_tree.tag_configure("warn", foreground=C_YLW)
         self.p_count.configure(text=f"{n} processes")
 
-    def _kill_selected(self, force):
+    def _kill_selected(self, force, tree=False):
         sel = self.p_tree.selection()
         if not sel:
             # v2.8.0: "No process selected." used to be a small grey
@@ -2352,6 +2710,14 @@ class App(ctk.CTk):
                 "warn": protected.check_process(
                     r["name"] if r else f"PID {pid}", pid) == "warn",
             })
+        if tree:
+            from tkinter import messagebox
+            names = ", ".join(t["name"] for t in targets[:3])
+            if not messagebox.askyesno(
+                    "End process tree",
+                    f"End {targets[0]['name']} AND all its child "
+                    f"processes?\n({names}…)", parent=self):
+                return
         # v2.8.0: force kill now confirms with a dialog that NAMES
         # every target (friendly app name + exe + PID + RAM) instead
         # of the old generic "process(es)?" messagebox.
@@ -2383,6 +2749,13 @@ class App(ctk.CTk):
             killed, respawned, alive, failed = [], [], [], []
             for t in targets:
                 known = process_manager.snapshot_pids_by_name(t["name"])
+                if tree:
+                    ok, msg = process_manager.kill_tree(t["pid"])
+                    if not ok:
+                        failed.append((t["name"], msg))
+                        continue
+                    killed.append(t["name"])
+                    continue
                 ok, msg = process_manager.kill_process(t["pid"], force=force)
                 if not ok:
                     failed.append((t["name"], msg))
@@ -2509,6 +2882,19 @@ class App(ctk.CTk):
                                         font=(FONT, 13, "bold"),
                                         command=self._scan)
         self.c_scan_btn.pack(side="left", padx=(0, 10))
+        # v2.13.0: fresh numbers on demand — the normal scan reuses the
+        # 5-minute cache; this bypasses it.
+        self.c_rescan_btn = ctk.CTkButton(
+            row, corner_radius=10, text="Rescan", width=86, height=38,
+            fg_color=C_BTN2, text_color=C_BTN2_TXT, hover_color=C_BTN2_HOV,
+            font=(FONT, 12), command=lambda: self._scan(force=True))
+        self.c_rescan_btn.pack(side="left", padx=(0, 10))
+        self.c_large_btn = ctk.CTkButton(
+            row, corner_radius=10, text="Find large files", width=128,
+            height=38, fg_color=C_BTN2, text_color=C_BTN2_TXT,
+            hover_color=C_BTN2_HOV, font=(FONT, 12),
+            command=self._find_large)
+        self.c_large_btn.pack(side="left")
         self.c_prog = ctk.CTkProgressBar(row, width=280, height=12)
         self.c_prog.pack(side="left", padx=6)
         self.c_prog.set(0)
@@ -2543,36 +2929,78 @@ class App(ctk.CTk):
         for k, (card, color) in self._lv_cards.items():
             card.configure(border_color=color if k == i else C_LINE)
 
-    def _scan(self):
+    def _scan(self, force=False):
         for w in self.c_results.winfo_children():
             w.destroy()
         self._scan_checks = {}
         self.c_total.configure(text="Scanning...")
-        self.c_prog.start()
-        level = self._level.get()
-
-        def work():
-            return [scanner.scan_rule(r, collect_paths=True)
-                    for r in engine.rules_for(level)]
-
-        def done(results):
-            self.c_prog.stop()
+        # v2.13.0: determinate progress — the parallel engine reports
+        # each finished rule, so the bar moves instead of spinning blind.
+        try:
+            self.c_prog.configure(mode="determinate")
             self.c_prog.set(0)
-            self._show_scan(results)
-
-        self._run_bg([self.c_scan_btn, self.c_del_btn, self.c_q_btn],
-                     work, done=done,
+        except Exception:  # noqa: BLE001
+            self.c_prog.start()
+        level = self._level.get()
+        self._run_bg([self.c_scan_btn, self.c_del_btn, self.c_q_btn,
+                      self.c_rescan_btn, self.c_large_btn],
+                     lambda: self._scan_work(level, force),
+                     done=self._scan_done,
                      status=f"Scanning ({_LEVEL_NAMES.get(level, level)})...",
                      timeout=900)
+
+    def _scan_work(self, level, force):
+        def progress(done_n, total, label):
+            frac = done_n / total if total else 0
+            _post_ui(self, lambda f=frac, lb=label: (
+                self.c_prog.set(f),
+                self.c_total.configure(
+                    text=f"Scanning… {lb}" if lb != "(cached)"
+                    else "Results from cache (< 5 min old)")))
+        return scanner.cached_scan_all(level, collect_paths=True,
+                                       progress_cb=progress, force=force)
+
+    def _scan_done(self, results):
+        try:
+            self.c_prog.stop()
+            self.c_prog.configure(mode="determinate")
+            self.c_prog.set(0)
+        except Exception:  # noqa: BLE001
+            pass
+        self._show_scan(results)
 
     def _show_scan(self, results):
         if isinstance(results, Exception):
             self.c_total.configure(text=f"Scan error: {results}")
             return
         self._last_scan = results
+        # v2.13.0: treemap "where is the space" — top groups by size,
+        # click a block to open that group's details.
+        sized = [(res["rule"]["name"], res["size"],
+                  f"{_fmt_size(res['size'])} in {res['count']} file(s)")
+                 for res in results
+                 if not res.get("error") and res["size"] > 0]
+        sized.sort(key=lambda t: -t[1])
+        if sized:
+            tm_host = ctk.CTkFrame(self.c_results, fg_color="transparent")
+            tm_host.pack(fill="x", padx=6, pady=(6, 0))
+            ctk.CTkLabel(tm_host, text="WHERE THE SPACE IS",
+                         font=(FONT, 9, "bold"),
+                         text_color=C_MUT).pack(anchor="w", padx=2)
+            try:
+                from ui.treemap import Treemap
+                tm = Treemap(tm_host, sized[:10],
+                             on_pick=self._treemap_pick, height=112,
+                             bg=C_CARD)
+                tm.pack(fill="x", padx=2, pady=(2, 2))
+            except Exception:  # noqa: BLE001
+                pass
         shown = 0
+        scan_skipped = 0
         for res in results:
             rule = res["rule"]
+            if res.get("scan_errors"):
+                scan_skipped += res["scan_errors"].get("count", 0)
             if res.get("error"):
                 continue
             # Bug #1 fix: do NOT skip action-specials (DISM / Docker prune /
@@ -2621,6 +3049,14 @@ class App(ctk.CTk):
         if not shown:
             ctk.CTkLabel(self.c_results, text="All clean! Nothing to remove at this level.",
                          font=(FONT, 13), text_color=C_GRN).pack(pady=20)
+        if scan_skipped:
+            ctk.CTkLabel(
+                self.c_results,
+                text=(f"Access limited: {scan_skipped} folder(s) could not be "
+                      "scanned. Run CleanBoost as Administrator for a fuller scan."),
+                font=(FONT, 11, "bold"), text_color=C_YLW,
+                wraplength=850, justify="left").pack(anchor="w", padx=10,
+                                                     pady=(4, 8))
         self._update_total()
 
     def _update_total(self):
@@ -2628,6 +3064,41 @@ class App(ctk.CTk):
         n = sum(1 for var, _ in self._scan_checks.values() if var.get())
         self.c_total.configure(text=f"{n} groups selected — total {_fmt_gb(total)}")
         self.c_del_btn.configure(text=f"Delete {_fmt_gb(total)} to free space")
+
+    def _treemap_pick(self, rule_name):
+        """Treemap click → tick that group and open its details."""
+        for _rid, (var, res) in self._scan_checks.items():
+            if res["rule"]["name"] == rule_name:
+                var.set(True)
+                self._update_total()
+                DetailDialog(self, res)
+                return
+
+    # ------------------------- Large-file finder (v2.13.0) -------------------------
+    def _find_large(self):
+        self._run_bg(
+            [self.c_large_btn, self.c_scan_btn, self.c_rescan_btn,
+             self.c_del_btn, self.c_q_btn],
+            lambda: large_files.find_large_files(top_n=60, min_size_mb=100),
+            done=self._open_large, status="Finding the largest files...",
+            timeout=900)
+
+    def _open_large(self, result):
+        if isinstance(result, Exception):
+            self.show_toast(f"Large-file scan failed: {result}", ms=6000)
+            return
+        if not result.get("files"):
+            self.show_toast("No file over 100 MB found in your user area.",
+                            ms=6000)
+            return
+        LargeFilesDialog(self, result, self._after_large_delete)
+
+    def _after_large_delete(self, n):
+        if n:
+            self.show_toast(f"Moved {n} large file(s) to quarantine.",
+                            ms=6000)
+            self._refresh_quarantine()
+            self._refresh_sidebar_badges()
 
     def _checked(self):
         return [(res["rule"], res["size"])
@@ -2672,21 +3143,44 @@ class App(ctk.CTk):
             messagebox.showinfo("Safety",
                                 "A System Restore Point will be created before cleaning.",
                                 parent=self)
+        if permanent and not messagebox.askyesno(
+                "Permanent deletion",
+                "Selected items will be deleted now, bypassing Quarantine. "
+                "This cannot be undone. Continue?", parent=self,
+                icon="warning"):
+            return
         self.c_prog.start()
         level, results = self._level.get(), self._last_scan
         ids = {rule["id"] for rule, _ in items}
 
         def work():
-            return clean_rules(results, ids, permanent=permanent, level=level)
+            try:
+                mem = system_info.memory()
+                ram_before = mem.get("percent")
+            except Exception:  # noqa: BLE001
+                ram_before = None
+            summary = clean_rules(results, ids, permanent=permanent,
+                                  level=level)
+            try:
+                mem = system_info.memory()
+                ram_after = mem.get("percent")
+            except Exception:  # noqa: BLE001
+                ram_after = None
+            if isinstance(summary, dict):
+                summary["ram_before_pct"] = ram_before
+                summary["ram_after_pct"] = ram_after
+            return summary
 
         def done(summary):
             self.c_prog.stop()
             self.c_prog.set(0)
             self._after_clean(summary)
 
-        self._run_bg([self.c_scan_btn, self.c_del_btn, self.c_q_btn],
+        self._run_bg([self.c_scan_btn, self.c_del_btn, self.c_q_btn,
+                      self.c_rescan_btn, self.c_large_btn],
                      work, done=done,
-                     status=f"Cleaning {len(items)} group(s)...",
+                     status=(f"Deleting {len(items)} group(s)..." if permanent
+                             else f"Quarantining {len(items)} group(s)..."),
                      timeout=1900)
 
     def _after_clean(self, summary):
@@ -2695,15 +3189,24 @@ class App(ctk.CTk):
             messagebox.showerror("Error", f"Cleanup failed: {summary}", parent=self)
             self.show_toast(f"Cleanup failed: {summary}", ms=6000)
             return
-        ResultDialog(self, "Cleanup finished", fmt_summary(summary))
+        # v2.13.0: before/after — the user sees RAM moved, not just bytes.
+        text = fmt_summary(summary)
+        rb = summary.get("ram_before_pct")
+        ra = summary.get("ram_after_pct")
+        if isinstance(rb, (int, float)) and isinstance(ra, (int, float)):
+            text += (f"\nRAM: {rb:.0f}% used before → {ra:.0f}% used after"
+                     + (f"  (−{rb - ra:.0f} pts)" if rb > ra else ""))
+        ResultDialog(self, "Cleanup finished", text)
         self._refresh_quarantine()
         self._refresh_sidebar_badges()
+        self._refresh_health_auto()  # v2.13.0: score follows the cleanup
         # Phase 3: toast the freed-space result instead of leaving the
         # status bar to be silently overwritten by the next tick.
         try:
-            freed = summary.get("freed", 0) if isinstance(summary, dict) else 0
+            freed = (summary.get("freed_real", 0)
+                     if isinstance(summary, dict) else 0)
             self.show_toast(
-                f"Cleanup finished — freed {_fmt_size(freed)}.",
+                f"Disk space recovered — {_fmt_size(freed)}.",
                 ms=5000)
         except Exception:  # noqa: BLE001
             pass
@@ -3872,6 +4375,255 @@ class App(ctk.CTk):
                      status="Running Deep Reset...")
 
     # ------------------------- Startup page (v2.5) -------------------------
+    # ------------------------- Automation page (v2.13.0) -------------------------
+    def _build_automation(self, page):
+        from cleaner import scheduler as sched
+        self._sched_mod = sched
+
+        intro = ctk.CTkLabel(
+            page, text="CleanBoost can look after your PC on a schedule "
+                       "— safe level-1 rules only, always to quarantine.",
+            font=(FONT, 12), text_color=C_MUT, anchor="w",
+            wraplength=880, justify="left")
+        intro.pack(anchor="w", pady=(0, 10))
+
+        grid = ctk.CTkFrame(page, fg_color="transparent")
+        grid.pack(fill="both", expand=True)
+        grid.grid_columnconfigure((0, 1), weight=1, uniform="auto")
+
+        # --- weekly schedule card
+        c1 = ctk.CTkFrame(grid, fg_color=C_CARD, corner_radius=12,
+                          border_width=1, border_color=C_LINE)
+        c1.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        ctk.CTkLabel(c1, text="WEEKLY AUTO-CLEAN",
+                     font=(FONT, 9, "bold"),
+                     text_color=C_MUT).pack(anchor="w", padx=14,
+                                            pady=(12, 0))
+        self.a_sched_status = ctk.CTkLabel(
+            c1, text="Checking…", font=(FONT, 12), anchor="w",
+            justify="left", wraplength=420)
+        self.a_sched_status.pack(anchor="w", padx=14, pady=(4, 6))
+        row1 = ctk.CTkFrame(c1, fg_color="transparent")
+        row1.pack(anchor="w", padx=14, pady=(0, 12))
+        self.a_install_btn = ctk.CTkButton(
+            row1, text="Schedule Sundays 03:00", height=32,
+            corner_radius=8, fg_color=C_ACC_BTN,
+            text_color=C_ONCOLOR, hover_color=C_ACC_BTN_HOV,
+            font=(FONT, 11, "bold"), command=self._sched_install)
+        self.a_install_btn.pack(side="left", padx=(0, 8))
+        self.a_remove_btn = ctk.CTkButton(
+            row1, text="Remove schedule", height=32, corner_radius=8,
+            fg_color=C_BTN2, text_color=C_BTN2_TXT,
+            hover_color=C_BTN2_HOV, font=(FONT, 11),
+            command=self._sched_remove)
+        self.a_remove_btn.pack(side="left")
+
+        # --- auto-clean run card
+        c2 = ctk.CTkFrame(grid, fg_color=C_CARD, corner_radius=12,
+                          border_width=1, border_color=C_LINE)
+        c2.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
+        ctk.CTkLabel(c2, text="RUN IT NOW (SAFE PASS)",
+                     font=(FONT, 9, "bold"),
+                     text_color=C_MUT).pack(anchor="w", padx=14,
+                                            pady=(12, 0))
+        ctk.CTkLabel(c2, text="Low-risk rules only · quarantine only · "
+                              "nothing deleted permanently.",
+                     font=(FONT, 11), text_color=C_MUT, anchor="w",
+                     justify="left", wraplength=420
+                     ).pack(anchor="w", padx=14, pady=(4, 6))
+        row2 = ctk.CTkFrame(c2, fg_color="transparent")
+        row2.pack(anchor="w", padx=14, pady=(0, 12))
+        self.a_dry_btn = ctk.CTkButton(
+            row2, text="Dry-run (see what it would do)", height=32,
+            corner_radius=8, fg_color=C_BTN2, text_color=C_BTN2_TXT,
+            hover_color=C_BTN2_HOV, font=(FONT, 11),
+            command=lambda: self._auto_clean(dry=True))
+        self.a_dry_btn.pack(side="left", padx=(0, 8))
+        self.a_run_btn = ctk.CTkButton(
+            row2, text="Clean now (to quarantine)", height=32,
+            corner_radius=8, fg_color=C_OK, text_color=C_ONCOLOR,
+            hover_color=C_OK_HOV, font=(FONT, 11, "bold"),
+            command=lambda: self._auto_clean(dry=False))
+        self.a_run_btn.pack(side="left")
+
+        # --- report card
+        c3 = ctk.CTkFrame(grid, fg_color=C_CARD, corner_radius=12,
+                          border_width=1, border_color=C_LINE)
+        c3.grid(row=1, column=0, sticky="nsew", padx=(0, 8), pady=(8, 0))
+        ctk.CTkLabel(c3, text="WEEKLY REPORT",
+                     font=(FONT, 9, "bold"),
+                     text_color=C_MUT).pack(anchor="w", padx=14,
+                                            pady=(12, 0))
+        ctk.CTkLabel(c3, text="What CleanBoost recovered for you in the "
+                              "last 7 days — one shareable HTML page.",
+                     font=(FONT, 11), text_color=C_MUT, anchor="w",
+                     justify="left", wraplength=420
+                     ).pack(anchor="w", padx=14, pady=(4, 6))
+        self.a_report_btn = ctk.CTkButton(
+            c3, text="Generate report", height=32, corner_radius=8,
+            fg_color=C_ACC_BTN, text_color=C_ONCOLOR,
+            hover_color=C_ACC_BTN_HOV, font=(FONT, 11, "bold"),
+            command=self._weekly_report)
+        self.a_report_btn.pack(anchor="w", padx=14, pady=(0, 12))
+
+        # --- exclusions card
+        c4 = ctk.CTkFrame(grid, fg_color=C_CARD, corner_radius=12,
+                          border_width=1, border_color=C_LINE)
+        c4.grid(row=1, column=1, sticky="nsew", padx=(8, 0), pady=(8, 0))
+        ctk.CTkLabel(c4, text="NEVER TOUCH THESE FOLDERS",
+                     font=(FONT, 9, "bold"),
+                     text_color=C_MUT).pack(anchor="w", padx=14,
+                                            pady=(12, 0))
+        ctk.CTkLabel(c4, text="Your own safety net on top of the built-in "
+                              "protected paths.",
+                     font=(FONT, 11), text_color=C_MUT, anchor="w",
+                     justify="left", wraplength=420
+                     ).pack(anchor="w", padx=14, pady=(4, 6))
+        self.a_excl_btn = ctk.CTkButton(
+            c4, text="Manage exclusions", height=32, corner_radius=8,
+            fg_color=C_BTN2, text_color=C_BTN2_TXT,
+            hover_color=C_BTN2_HOV, font=(FONT, 11),
+            command=self._manage_exclusions)
+        self.a_excl_btn.pack(anchor="w", padx=14, pady=(0, 12))
+
+        # log tail
+        self.a_log = ctk.CTkTextbox(page, height=120, font=(MONO, 10))
+        self.a_log.pack(fill="x", pady=(10, 0))
+        self.a_log.insert("1.0", "Recent activity will appear here.")
+        self.a_log.configure(state="disabled")
+        self._a_buttons = [self.a_install_btn, self.a_remove_btn,
+                           self.a_dry_btn, self.a_run_btn,
+                           self.a_report_btn, self.a_excl_btn]
+        self._refresh_automation()
+
+    def _set_a_log(self, text):
+        try:
+            self.a_log.configure(state="normal")
+            self.a_log.delete("1.0", "end")
+            self.a_log.insert("1.0", text)
+            self.a_log.configure(state="disabled")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _refresh_automation(self):
+        self._run_bg([], lambda: self._sched_mod.status(),
+                     done=self._sched_status_done, status=None, quiet=True)
+
+    def _sched_status_done(self, res):
+        if isinstance(res, Exception):
+            return
+        ok, msg = res
+        self.a_sched_status.configure(
+            text=("✓ " if ok else "○ ") + msg,
+            text_color=C_GRN if ok else C_MUT)
+        self._set_a_log(self._log_tail())
+
+    def _log_tail(self, n=12):
+        try:
+            with open(action_log.path(), encoding="utf-8",
+                      errors="replace") as f:
+                lines = f.readlines()[-n:]
+            return "".join(lines) or "No activity recorded yet."
+        except OSError:
+            return "No activity recorded yet."
+
+    def _sched_install(self):
+        self._run_bg([self.a_install_btn, self.a_remove_btn],
+                     lambda: self._sched_mod.install(),
+                     done=self._sched_change_done,
+                     status="Registering the schedule...")
+
+    def _sched_remove(self):
+        self._run_bg([self.a_install_btn, self.a_remove_btn],
+                     lambda: self._sched_mod.remove(),
+                     done=self._sched_change_done,
+                     status="Removing the schedule...")
+
+    def _sched_change_done(self, res):
+        if isinstance(res, Exception):
+            self.show_toast(f"Schedule error: {res}", ms=6000)
+            return
+        ok, msg = res
+        self.show_toast(msg, ms=6000)
+        self._refresh_automation()
+
+    def _auto_clean(self, dry):
+        from cleaner.clean import clean_rules as _cr
+
+        def work():
+            level = 1
+            results = [scanner.scan_rule(r, collect_paths=True)
+                       for r in engine.rules_for(level)]
+            admin = privilege.is_admin()
+            ids = {res["rule"]["id"] for res in results
+                   if not res.get("error")
+                   and (res["size"] > 0 or res.get("note"))
+                   and res["rule"].get("default_on")
+                   and res["rule"].get("risk") == "low"
+                   and (admin or not res["rule"].get("requires_admin"))}
+            total = sum(res["size"] for res in results
+                        if res["rule"]["id"] in ids)
+            action_log.log("auto_clean_scan",
+                           {"level": level, "groups": len(ids),
+                            "bytes": total, "dry_run": dry})
+            if dry or not ids:
+                return {"dry": dry, "groups": len(ids), "bytes": total,
+                        "summary": None}
+            summary = _cr(results, ids, permanent=False, level=level)
+            return {"dry": dry, "groups": len(ids), "bytes": total,
+                    "summary": summary}
+
+        def done(res):
+            if isinstance(res, Exception):
+                self.show_toast(f"Auto-clean failed: {res}", ms=6000)
+                return
+            self._set_a_log(self._log_tail())
+            if res["dry"]:
+                self.show_toast(
+                    f"Dry-run: would clean {res['groups']} group(s), "
+                    f"{_fmt_size(res['bytes'])}. Nothing was touched.",
+                    ms=7000)
+            else:
+                self.show_toast(
+                    f"Auto-clean done — {_fmt_size(res['bytes'])} to "
+                    "quarantine.", ms=7000)
+                self._refresh_quarantine()
+                self._refresh_sidebar_badges()
+
+        self._run_bg([self.a_dry_btn, self.a_run_btn], work, done=done,
+                     status="Running the safe auto-clean pass...",
+                     timeout=1800)
+
+    def _weekly_report(self):
+        self._run_bg([self.a_report_btn],
+                     lambda: __import__("cleaner.report",
+                                        fromlist=["write_report"]
+                                        ).write_report(7),
+                     done=self._report_done,
+                     status="Building the weekly report...")
+
+    def _report_done(self, res):
+        if isinstance(res, Exception):
+            self.show_toast(f"Report failed: {res}", ms=6000)
+            return
+        ok, out = res
+        if not ok:
+            self.show_toast(f"Report failed: {out}", ms=6000)
+            return
+        self.show_toast(f"Report saved: {out}", ms=8000)
+        try:
+            if sys.platform == "win32":
+                os.startfile(out)  # noqa: S606
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", out])
+            else:
+                subprocess.Popen(["xdg-open", out])
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _manage_exclusions(self):
+        ExclusionsDialog(self)
+
     def _build_startup(self, page):
         ctk.CTkLabel(page, text="Apps that start with Windows. Disabling renames the "
                                 "entry (restorable) — nothing is deleted. Protected "

@@ -53,8 +53,9 @@ class TestQuarantineModeSkip(unittest.TestCase):
                 "special": "update_cache", "level": 2, "requires_admin": True}
         results = [{"rule": rule, "size": 0, "files": [], "dirs": [],
                     "note": ""}]
-        summary = clean_rules(results, {"win_update_cache"},
-                              permanent=False, level=2)
+        with mock.patch("cleaner.clean.privilege.is_admin", return_value=True):
+            summary = clean_rules(results, {"win_update_cache"},
+                                  permanent=False, level=2)
         specials = summary.get("specials", [])
         self.assertEqual(len(specials), 1)
         self.assertFalse(specials[0]["ok"])
@@ -91,7 +92,8 @@ class TestOrphanConfidence(unittest.TestCase):
         self.assertEqual(Q.list_items()[0]["orig"], med)
         self.assertEqual(stats["deleted"], 1)
         self.assertEqual(stats["quarantined"], 1)
-        self.assertEqual(freed, 10)  # medium bytes still on disk: not "freed"
+        self.assertEqual(freed, 10)  # only the high-confidence folder was deleted
+        self.assertEqual(stats["quarantined_bytes"], 20)
         self.assertIn("quarantined, not deleted", msg)
 
     def test_high_orphan_quarantined_in_quarantine_mode(self):
@@ -102,7 +104,26 @@ class TestOrphanConfidence(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(stats["quarantined"], 1)
         self.assertEqual(stats["deleted"], 0)
+        self.assertEqual(stats["quarantined_bytes"], 10)
+        self.assertEqual(freed, 0)
         self.assertEqual(len(Q.list_items()), 1)
+
+    def test_quarantine_failure_is_reported_and_not_counted(self):
+        source = self._make_dir("failed_app")
+        res = {"orphans": [
+            {"path": source, "size": 10, "confidence": "high"}]}
+        rule = {"special": "orphan_apps", "id": "win_orphan_apps",
+                "name": "Orphan apps"}
+        with mock.patch.object(Q, "put", return_value={"error": "index failed"}):
+            summary = clean_rules([{"rule": rule, "orphans": res["orphans"]}],
+                                  {"win_orphan_apps"}, permanent=False,
+                                  level=2)
+
+        self.assertTrue(os.path.isdir(source))
+        self.assertEqual(summary["quarantined"], 0)
+        self.assertEqual(summary["quarantined_bytes"], 0)
+        self.assertEqual(summary["freed"], 0)
+        self.assertEqual(summary["failed"], [(source, "index failed")])
 
 
 class TestPruneRestorePoints(unittest.TestCase):

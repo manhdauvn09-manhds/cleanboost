@@ -37,11 +37,22 @@ def fmt_gb(n: float) -> str:
 
 # ------------------------------ commands ------------------------------
 
-def cmd_status(_args):
+def cmd_status(args):
     mem = system_info.memory()
     cpu = system_info.cpu_percent()
     root = "C:\\" if sys.platform == "win32" else "/"
     disk = system_info.disk(root)
+    if getattr(args, "json", False):
+        import json
+        print(json.dumps({
+            "rights": privilege.privilege_label(),
+            "ram": {"percent": mem["percent"], "used": mem["used"],
+                    "total": mem["total"]},
+            "cpu": {"percent": cpu, "cores": system_info.cpu_count()},
+            "disk": {"percent": disk["percent"], "used": disk["used"],
+                     "total": disk["total"]},
+        }, indent=2))
+        return
     print(f"CleanBoost - system status (rights: {privilege.privilege_label()})")
     print(f"RAM  [{bar(mem['percent'])}] {mem['percent']:5.1f}%  "
           f"{fmt_gb(mem['used'])}/{fmt_gb(mem['total'])} used")
@@ -119,6 +130,22 @@ def cmd_freeram(args):
 
 
 def cmd_scan(args):
+    if getattr(args, "json", False):
+        import json
+        results = scanner.scan_all(args.level)
+        out = []
+        for res in results:
+            rule = res["rule"]
+            out.append({
+                "id": rule["id"], "name": rule["name"],
+                "level": rule.get("level", 1),
+                "requires_admin": bool(rule.get("requires_admin")),
+                "risk": rule.get("risk", "low"),
+                "size": res.get("size", 0), "count": res.get("count", 0),
+                "note": res.get("note"), "error": res.get("error"),
+            })
+        print(json.dumps({"level": args.level, "results": out}, indent=2))
+        return
     print(f"Scanning level {args.level} (dry-run — NOTHING will be deleted)...\n")
     results = scanner.scan_all(args.level)
     total = 0
@@ -138,6 +165,41 @@ def cmd_scan(args):
     print(f"\nEstimated reclaimable (level {args.level}): {fmt_gb(total)}")
     print("This was a dry-run. Use the 'clean' command for real cleanup "
           "or open the GUI.")
+
+
+def cmd_large_files(args):
+    """v2.13.0: largest files in the user area (proposal §3.1 #1)."""
+    from cleaner import large_files
+    out = large_files.find_large_files(top_n=args.n,
+                                       min_size_mb=args.min_mb)
+    if args.json:
+        import json
+        print(json.dumps(out, indent=2))
+        return
+    if out["errors"]:
+        print(f"(skipped {len(out['errors'])} unreadable location(s))")
+    if not out["files"]:
+        print(f"No file over {args.min_mb} MB found in your user area.")
+        return
+    print(f"Top {len(out['files'])} largest file(s):\n")
+    for i, f in enumerate(out["files"], 1):
+        print(f"  [{i:>2}] {fmt_gb(f['size']):>8}  {f['path']}")
+    print("\nDelete safely from the GUI (Disk Cleaner → Find large files) "
+          "— everything goes to quarantine first.")
+
+
+def cmd_report(args):
+    """v2.13.0: weekly HTML report from the action log."""
+    from cleaner import report as _report
+    if args.json:
+        import json
+        print(json.dumps(_report.summarize(args.days), indent=2))
+        return
+    ok, out = _report.write_report(args.days)
+    if ok:
+        print(f"Report written: {out}")
+    else:
+        sys.exit(f"Report failed: {out}")
 
 
 def cmd_clean(args):
@@ -223,7 +285,7 @@ def cmd_quarantine(args):
         print(msg)
     elif args.qcmd == "delete":
         if not args.yes:
-            ans = input(f"Permanently delete from quarantine: {args.id}? [y/N] ").strip().lower()
+            ans = input(f"Permanently delete from quarantine: {args.id}? [y/N] ").strip().lower()  # nosec B608 — input() prompt, not SQL
             if ans != "y":
                 print("Cancelled.")
                 return
@@ -299,6 +361,8 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("status", help="Show realtime RAM / CPU / disk")
+    p.add_argument("--json", action="store_true",
+                   help="Machine-readable JSON output (v2.13.0)")
     p.set_defaults(fn=cmd_status)
 
     p = sub.add_parser("top", help="List the most resource-hungry processes")
@@ -325,7 +389,24 @@ def main():
     p = sub.add_parser("scan", help="Dry-run junk scan (deletes nothing)")
     p.add_argument("--level", type=int, choices=[1, 2, 3], default=1,
                    help="Scan level: 1=standard, 2=advanced, 3=deep")
+    p.add_argument("--json", action="store_true",
+                   help="Machine-readable JSON output (v2.13.0)")
     p.set_defaults(fn=cmd_scan)
+
+    p = sub.add_parser("large-files",
+                       help="Find the largest files in your user area")
+    p.add_argument("-n", type=int, default=50, help="How many to show")
+    p.add_argument("--min-mb", type=int, default=100,
+                   help="Minimum size in MB (default 100)")
+    p.add_argument("--json", action="store_true",
+                   help="Machine-readable JSON output")
+    p.set_defaults(fn=cmd_large_files)
+
+    p = sub.add_parser("report", help="Weekly HTML report from the action log")
+    p.add_argument("--days", type=int, default=7, help="Period in days")
+    p.add_argument("--json", action="store_true",
+                   help="Print the summary as JSON instead of writing HTML")
+    p.set_defaults(fn=cmd_report)
 
     p = sub.add_parser("clean", help="Real cleanup (delete to free space)")
     p.add_argument("--level", type=int, choices=[1, 2, 3], default=1)

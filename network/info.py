@@ -91,7 +91,7 @@ def _global_ip():
     for url in _GLOBAL_IP_URLS:
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "CleanBoost/2.4"})
-            with urllib.request.urlopen(req, timeout=3) as resp:
+            with urllib.request.urlopen(req, timeout=3) as resp:  # nosec B310 — fixed https constants, text-only read
                 txt = resp.read().decode("utf-8", "replace").strip()
             if _is_valid_ipv4(txt):
                 return txt, url
@@ -104,7 +104,7 @@ def _gateway_from_route_print(out):
     # "0.0.0.0  0.0.0.0  192.168.1.1  ..." — Gateway is the 3rd column.
     for line in out.splitlines():
         parts = line.split()
-        if len(parts) >= 3 and parts[0] == "0.0.0.0" and parts[1] == "0.0.0.0":
+        if len(parts) >= 3 and parts[0] == "0.0.0.0" and parts[1] == "0.0.0.0":  # nosec B104 — output comparison, no socket
             if _is_valid_ipv4(parts[2]):
                 return parts[2]
     return ""

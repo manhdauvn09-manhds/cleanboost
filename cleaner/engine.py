@@ -39,3 +39,4 @@ def resolve_paths(rule: dict) -> list:
             if os.path.exists(p):
                 out.append(p)
     return out
+

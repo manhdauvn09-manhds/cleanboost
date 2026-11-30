@@ -11,19 +11,47 @@ import stat
 import sys
 import threading
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from cleaner.fs_walk import safe_walk
 
 RETENTION_DAYS = 14
 
 # RC-1 fix: every read-modify-write of the quarantine index must be
-# serialized. The atomic `_save` (tmp+os.replace) only guards a SINGLE
-# write — it does not stop the case where thread A loads [X,Y], thread
-# B loads [X,Y], A saves [Y] (deleted X), B saves [X,Y,Z] (added Z),
-# resurrecting X with a dangling index entry, or two `put`s losing one
-# new entry (the file stays on disk forever as an orphan). One module-
-# level Lock around every RMW path puts it right.
+# serialized. Atomic `_save` only prevents torn writes; without locks,
+# concurrent app/auto-clean processes could overwrite each other's index
+# updates and leave quarantined files untracked. `_index_lock` combines a
+# thread lock with an OS-level advisory lock.
 _LOCK = threading.RLock()
+
+
+@contextmanager
+def _index_lock():
+    """Serialize quarantine index updates across threads and processes."""
+    with _LOCK:
+        os.makedirs(root(), exist_ok=True)
+        lock_path = os.path.join(root(), ".index.lock")
+        with open(lock_path, "a+b") as lock_file:
+            if sys.platform == "win32":
+                import msvcrt
+                lock_file.seek(0, os.SEEK_END)
+                if lock_file.tell() == 0:
+                    lock_file.write(b"\0")
+                    lock_file.flush()
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+                try:
+                    yield
+                finally:
+                    lock_file.seek(0)
+                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 def root() -> str:
@@ -45,6 +73,30 @@ def _load() -> dict:
             return data if isinstance(data, dict) else {"items": []}
     except Exception:
         return {"items": []}
+
+
+def _load_for_update() -> dict:
+    """Load a valid index before any operation that may rewrite it.
+
+    A corrupt or unreadable index must never be treated as an empty one by
+    a mutating operation: doing so could overwrite the only references to
+    files already in quarantine.
+    """
+    try:
+        with open(_index_path(), encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {"items": []}
+    except (OSError, json.JSONDecodeError) as e:
+        raise ValueError(f"Quarantine index cannot be read: {e}") from e
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        raise ValueError("Quarantine index has an invalid structure.")
+    if any(not isinstance(item, dict)
+           or not all(isinstance(item.get(key), str)
+                      for key in ("id", "orig", "stored"))
+           for item in data["items"]):
+        raise ValueError("Quarantine index contains an invalid item.")
+    return data
 
 
 def _on_rm_error(func, path, _exc_info):
@@ -122,7 +174,16 @@ def _save(idx: dict):
     tmp = _index_path() + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(idx, f, ensure_ascii=False, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, _index_path())
+    if sys.platform != "win32":
+        # Persist the rename itself before a caller moves the source file.
+        dir_fd = os.open(root(), os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
 
 
 def _path_size(p: str) -> int:
@@ -143,40 +204,71 @@ def _path_size(p: str) -> int:
 
 def put(orig_path: str, rule_id: str = "") -> dict:
     """Move one file or folder into quarantine. Returns the stored item."""
-    LB6_orig_check = orig_path
     try:
         from safety import protected
-        if protected.is_protected_path(LB6_orig_check):
+        if protected.is_protected_path(orig_path):
             return {"error": "Refusing to quarantine a file in a "
                               "protected system location."}
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"Could not validate the source path: {e}"}
     # RC-1 fix: serialize the load-modify-write so two concurrent puts
     # cannot each see the old index and overwrite each other's append.
-    with _LOCK:
-        os.makedirs(root(), exist_ok=True)
-        batch = datetime.now(timezone.utc).strftime(
-            "%Y%m%d_%H%M%S")
-        item_id = uuid.uuid4().hex[:12]
-        stored_rel = os.path.join(
-            batch, f"{item_id}_{os.path.basename(orig_path)}")
-        stored_abs = os.path.join(root(), stored_rel)
-        os.makedirs(os.path.dirname(stored_abs), exist_ok=True)
-        size = _path_size(orig_path)
-        shutil.move(orig_path, stored_abs)
-        idx = _load()
-        item = {
-            "id": item_id,
-            "orig": orig_path,
-            "stored": stored_rel,
-            "size": size,
-            "rule": rule_id,
-            "quarantined_at":
-                datetime.now(timezone.utc).isoformat(),
-        }
-        idx["items"].append(item)
-        _save(idx)
-        return item
+    with _index_lock():
+        if not os.path.lexists(orig_path):
+            return {"error": "Source path does not exist."}
+        try:
+            idx = _load_for_update()
+            os.makedirs(root(), exist_ok=True)
+            batch = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+            item_id = uuid.uuid4().hex[:12]
+            stored_rel = os.path.join(
+                batch, f"{item_id}_{os.path.basename(orig_path)}")
+            stored_abs = os.path.join(root(), stored_rel)
+            os.makedirs(os.path.dirname(stored_abs), exist_ok=True)
+            item = {
+                "id": item_id,
+                "orig": os.path.abspath(orig_path),
+                "stored": stored_rel,
+                "size": _path_size(orig_path),
+                "rule": rule_id,
+                "quarantined_at": datetime.now(timezone.utc).isoformat(),
+            }
+
+            # Persist the recovery record BEFORE moving data. If the process
+            # stops during a cross-volume move, the destination is still
+            # discoverable from the index. A stale record is harmless and
+            # can be removed with prune_stale().
+            idx["items"].append(item)
+            _save(idx)
+            try:
+                shutil.move(orig_path, stored_abs)
+            except OSError as move_error:
+                # If the move did not complete, discard the reservation only
+                # when the original is still present and any partial target
+                # was successfully removed. Otherwise retain the index entry
+                # so the remaining data stays discoverable.
+                if os.path.lexists(orig_path):
+                    if os.path.lexists(stored_abs):
+                        cleaned, _ = _remove_path(stored_abs)
+                        if not cleaned:
+                            return {"error": f"Move failed ({move_error}); "
+                                              f"recovery copy remains at {stored_abs}"}
+                    idx["items"] = [i for i in idx["items"]
+                                    if i.get("id") != item_id]
+                    try:
+                        _save(idx)
+                    except Exception:  # noqa: BLE001
+                        # The stale reservation is safer than risking data;
+                        # source remains at its original path.
+                        pass
+                    return {"error": f"Could not move to quarantine: {move_error}"}
+                if os.path.lexists(stored_abs):
+                    return item
+                return {"error": f"Move failed and source is missing; "
+                                  f"recovery record {item_id} was retained: {move_error}"}
+            return item
+        except Exception as e:  # noqa: BLE001
+            return {"error": f"Could not quarantine source: {e}"}
 
 
 def list_items() -> list:
@@ -194,8 +286,8 @@ def prune_stale() -> int:
     Never raises.
     """
     try:
-        with _LOCK:  # RC-1 fix
-            idx = _load()
+        with _index_lock():  # RC-1 fix
+            idx = _load_for_update()
             items = idx.get("items", [])
             kept = []
             for item in items:
@@ -217,8 +309,11 @@ def total_size() -> int:
 
 def restore(item_id: str):
     """Restore a file to its original location. Returns (ok, message)."""
-    with _LOCK:  # RC-1 fix
-        idx = _load()
+    with _index_lock():  # RC-1 fix
+        try:
+            idx = _load_for_update()
+        except Exception as e:  # noqa: BLE001
+            return False, f"Quarantine index cannot be safely updated: {e}"
         item = next((i for i in idx["items"] if i["id"] == item_id), None)
         if not item:
             return False, "Not found in quarantine."
@@ -251,8 +346,11 @@ def restore(item_id: str):
 
 def delete_permanent(item_id: str):
     """Permanently delete one quarantined item."""
-    with _LOCK:  # RC-1 fix
-        idx = _load()
+    with _index_lock():  # RC-1 fix
+        try:
+            idx = _load_for_update()
+        except Exception as e:  # noqa: BLE001
+            return False, f"Quarantine index cannot be safely updated: {e}"
         item = next((i for i in idx["items"] if i["id"] == item_id), None)
         if not item:
             return False, "Not found in quarantine."
@@ -278,8 +376,8 @@ def delete_all(progress_cb=None):
     progress bar); a failing callback never breaks the delete.
     """
     try:
-        with _LOCK:  # RC-1 fix
-            idx = _load()
+        with _index_lock():  # RC-1 fix
+            idx = _load_for_update()
             items = list(idx.get("items", []))
             kept, failed, deleted, freed = [], [], 0, 0
             for pos, item in enumerate(items, start=1):
@@ -320,8 +418,13 @@ def purge_expired(days: int = RETENTION_DAYS):
     """Permanently delete expired items. Returns (count, freed_bytes)."""
     from datetime import timedelta
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-    with _LOCK:  # RC-1 fix
-        idx = _load()
+    with _index_lock():  # RC-1 fix
+        try:
+            idx = _load_for_update()
+        except Exception:  # noqa: BLE001
+            # Do not rewrite an unreadable index as empty or delete items
+            # whose retention metadata cannot be trusted.
+            return 0, 0
         kept, removed, freed = [], 0, 0
         for item in idx["items"]:
             try:

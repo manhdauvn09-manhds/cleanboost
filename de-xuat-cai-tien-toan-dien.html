@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CleanBoost — Đề xuất cải tiến toàn diện 100x</title>
+<style>
+  :root{
+    --bg:#f6f8fc; --card:#ffffff; --card2:#eef2f9; --line:#dfe6f1;
+    --txt:#16203a; --mut:#5a6b87; --acc:#2b63e8; --acc2:#eaf1ff;
+    --grn:#0e9f6e; --grn2:#e3f7ef; --ylw:#b45309; --ylw2:#fdf3e0;
+    --red:#dc2626; --red2:#fdecec; --purple:#7c3aed; --purple2:#f1e9ff;
+    --code:#f1f4fa; --shadow:0 1px 2px rgba(22,32,58,.06),0 8px 24px rgba(22,32,58,.07);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;background:var(--bg);color:var(--txt);line-height:1.62;font-size:15.5px}
+  .wrap{max-width:1080px;margin:0 auto;padding:28px 22px 80px}
+
+  /* header */
+  .hero{background:linear-gradient(135deg,#1b3fa0 0%,#2b63e8 55%,#4f8bff 100%);border-radius:18px;color:#fff;padding:38px 36px;box-shadow:var(--shadow)}
+  .hero h1{font-size:30px;font-weight:700;letter-spacing:-.02em}
+  .hero p.sub{margin-top:8px;font-size:16px;opacity:.92;max-width:760px}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+  .chip{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:4px 13px;font-size:12.5px;font-weight:600}
+
+  /* tldr */
+  .tldr{background:#fffbe8;border:1px solid #f2e3a8;border-radius:14px;padding:18px 22px;margin-top:22px}
+  .tldr b.t{color:#8a6d00;font-size:13px;letter-spacing:.08em;text-transform:uppercase}
+  .tldr ul{margin:8px 0 0 18px}
+  .tldr li{margin:5px 0}
+
+  /* toc */
+  .toc{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 22px;margin-top:22px;box-shadow:var(--shadow)}
+  .toc b.t{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+  .toc ol{margin:10px 0 2px 20px;columns:2;column-gap:40px}
+  .toc li{margin:4px 0;break-inside:avoid}
+  .toc a{color:var(--acc);text-decoration:none;font-weight:600}
+  .toc a:hover{text-decoration:underline}
+
+  /* sections */
+  section{margin-top:44px}
+  h2{font-size:23px;letter-spacing:-.01em;padding-bottom:10px;border-bottom:2px solid var(--line);display:flex;align-items:center;gap:10px}
+  h2 .no{background:var(--acc);color:#fff;border-radius:9px;font-size:14px;padding:2px 10px;font-weight:700}
+  h3{font-size:17.5px;margin:26px 0 10px}
+  h4{font-size:15.5px;margin:18px 0 8px}
+  p{margin:9px 0}
+  ul,ol{margin:8px 0 8px 22px}
+  li{margin:4px 0}
+  code{background:var(--code);border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-family:Consolas,Menlo,monospace;font-size:13px}
+  .lead{color:var(--mut);font-size:15px}
+
+  /* stat band */
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:18px 0}
+  .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;box-shadow:var(--shadow)}
+  .stat .v{font-size:24px;font-weight:800;color:var(--acc)}
+  .stat .l{font-size:12.5px;color:var(--mut);margin-top:2px}
+
+  /* tables */
+  table{width:100%;border-collapse:collapse;background:var(--card);border-radius:12px;overflow:hidden;box-shadow:var(--shadow);margin:14px 0;font-size:14px}
+  th{background:var(--card2);text-align:left;padding:10px 12px;font-size:12.5px;letter-spacing:.04em;text-transform:uppercase;color:var(--mut);border-bottom:1px solid var(--line)}
+  td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+  tr:last-child td{border-bottom:none}
+  tr:hover td{background:#fafbfe}
+
+  /* badges */
+  .b{display:inline-block;border-radius:999px;padding:1px 10px;font-size:11.5px;font-weight:700;white-space:nowrap}
+  .b.red{background:var(--red2);color:var(--red)}
+  .b.ylw{background:var(--ylw2);color:var(--ylw)}
+  .b.grn{background:var(--grn2);color:var(--grn)}
+  .b.acc{background:var(--acc2);color:var(--acc)}
+  .b.pur{background:var(--purple2);color:var(--purple)}
+
+  /* feature cards (100x) */
+  .fcard{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--acc);border-radius:12px;padding:18px 22px;margin:16px 0;box-shadow:var(--shadow)}
+  .fcard h3{margin-top:0}
+  .fx{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:10px}
+  .fx .now,.fx .next{border-radius:10px;padding:12px 14px;font-size:14px}
+  .fx .now{background:var(--card2)}
+  .fx .next{background:var(--acc2)}
+  .fx .tt{font-size:11.5px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;margin-bottom:6px}
+  .fx .now .tt{color:var(--mut)}
+  .fx .next .tt{color:var(--acc)}
+  .kpi{margin-top:10px;font-size:13.5px;background:#f4fbf7;border:1px dashed #bfe6d2;border-radius:10px;padding:8px 12px}
+  .kpi b{color:var(--grn)}
+
+  /* add/edit/remove lists */
+  .tag-add{color:var(--grn);font-weight:800}
+  .tag-edit{color:var(--ylw);font-weight:800}
+  .tag-del{color:var(--red);font-weight:800}
+
+  /* palette table swatches */
+  .sw{display:inline-block;width:34px;height:20px;border-radius:6px;border:1px solid rgba(0,0,0,.12);vertical-align:middle;margin-right:8px}
+
+  /* ============ MOCKUP ============ */
+  .mock-frame{background:#0f1730;border-radius:16px;padding:14px;box-shadow:var(--shadow);margin:18px 0}
+  .mock-titlebar{display:flex;align-items:center;gap:8px;padding:2px 6px 12px}
+  .dot{width:11px;height:11px;border-radius:50%}
+  .mock-titlebar .path{color:#8ea2c4;font-size:12px;margin-left:10px;font-family:Consolas,monospace}
+  .mock{background:#f6f8fc;border-radius:10px;overflow:hidden;font-size:13px;color:#16203a}
+  .m-app{display:flex;min-height:520px}
+  .m-side{width:196px;background:#fff;border-right:1px solid #e3e9f3;padding:14px 10px;flex-shrink:0}
+  .m-brand{display:flex;gap:9px;align-items:center;padding:4px 8px 12px}
+  .m-logo{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,#2b63e8,#4f8bff);display:flex;align-items:center;justify-content:center;color:#fff;font-size:15px}
+  .m-brand .n{font-weight:800;font-size:14.5px}
+  .m-brand .d{font-size:10.5px;color:#5a6b87}
+  .m-cap{font-size:10px;letter-spacing:.1em;color:#93a3bd;font-weight:800;margin:12px 8px 4px}
+  .m-nav{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;color:#3c4a66;font-weight:600;margin:2px 0}
+  .m-nav .ic{width:16px;text-align:center}
+  .m-nav .bdg{margin-left:auto;background:#e7edf6;color:#5a6b87;border-radius:999px;font-size:10px;padding:0 7px;font-weight:700}
+  .m-nav.on{background:#2b63e8;color:#fff}
+  .m-nav.on .bdg{background:rgba(255,255,255,.25);color:#fff}
+  .m-main{flex:1;padding:16px 20px;overflow:hidden}
+  .m-top{display:flex;align-items:center;gap:12px}
+  .m-top h5{font-size:18px;letter-spacing:-.01em}
+  .m-top .s{font-size:11.5px;color:#5a6b87}
+  .m-search{margin-left:auto;display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #dfe6f1;border-radius:9px;padding:6px 12px;color:#93a3bd;min-width:190px}
+  .m-pill{background:#fff;border:1px solid #dfe6f1;border-radius:9px;padding:6px 11px;font-weight:700;font-size:12px;color:#3c4a66}
+  .m-cta{background:#2b63e8;color:#fff;border-radius:9px;padding:7px 14px;font-weight:700;font-size:12px}
+  .m-gauges{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px}
+  .m-g{background:#fff;border:1px solid #e3e9f3;border-radius:12px;padding:14px;display:flex;align-items:center;gap:12px}
+  .ring{width:64px;height:64px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;position:relative}
+  .ring::after{content:"";position:absolute;inset:6px;background:#fff;border-radius:50%}
+  .ring span{position:relative;z-index:1;font-weight:800;font-size:13px}
+  .ring small{position:absolute;bottom:-2px;left:0;right:0;text-align:center;font-size:9.5px;color:#5a6b87;z-index:1}
+  .m-g .t b{display:block;font-size:13px}
+  .m-g .t small{color:#5a6b87;font-size:11px}
+  .m-grid2{display:grid;grid-template-columns:1.2fr 1fr;gap:12px;margin-top:12px}
+  .m-card{background:#fff;border:1px solid #e3e9f3;border-radius:12px;padding:14px 16px}
+  .m-card h6{font-size:13px;margin-bottom:4px}
+  .m-card p{font-size:11.5px;color:#5a6b87;margin:0}
+  .m-actions{display:flex;gap:8px;margin-top:10px}
+  .m-btn{border-radius:8px;padding:6px 13px;font-weight:700;font-size:11.5px}
+  .m-btn.pri{background:#2b63e8;color:#fff}
+  .m-btn.grn{background:#0e9f6e;color:#fff}
+  .m-btn.gho{background:#eef2f9;color:#3c4a66}
+  .m-health{display:flex;gap:14px;align-items:center}
+  .m-health .big{font-size:26px;font-weight:800;color:#0e9f6e}
+  .m-table{width:100%;border-collapse:collapse;margin-top:12px;background:#fff;border:1px solid #e3e9f3;border-radius:10px;overflow:hidden;font-size:12px}
+  .m-table th{background:#f2f5fa;color:#5a6b87;font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;padding:7px 10px;text-align:left}
+  .m-table td{padding:6px 10px;border-top:1px solid #eef2f9}
+  .m-bar{height:6px;border-radius:4px;background:#eef2f9;min-width:60px}
+  .m-bar i{display:block;height:6px;border-radius:4px;background:#2b63e8}
+  .mock-note{color:#8ea2c4;font-size:12px;margin-top:10px;text-align:center}
+
+  /* roadmap */
+  .phase{border-left:3px solid var(--acc);padding:2px 0 2px 18px;margin:14px 0}
+  .phase .ph{font-weight:800;color:var(--acc);font-size:13px;letter-spacing:.05em;text-transform:uppercase}
+  .phase .pt{font-weight:700;margin:2px 0 6px}
+
+  footer{margin-top:60px;padding-top:18px;border-top:1px solid var(--line);color:var(--mut);font-size:13px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
+
+  @media(max-width:760px){.toc ol{columns:1}.fx{grid-template-columns:1fr}.m-app{flex-direction:column}.m-side{width:100%}}
+  @media print{body{background:#fff}.hero{border-radius:0}.mock-frame{break-inside:avoid}section{break-inside:auto}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- ============ HERO ============ -->
+  <div class="hero">
+    <h1>CleanBoost — Đề xuất cải tiến toàn diện</h1>
+    <p class="sub">Review kỹ toàn bộ dự án v2.12.0 và lộ trình đưa sản phẩm lên <b>gấp 100 lần</b> về hiệu quả dọn dẹp, độ thông minh và trải nghiệm — kèm thiết kế giao diện màu sáng mới.</p>
+    <div class="chips">
+      <span class="chip">Ngày lập: 29/11/2026</span>
+      <span class="chip">Phạm vi review: 53 file Python · 1 YAML · ~9.000 dòng</span>
+      <span class="chip">Trạng thái: 172/172 test PASS</span>
+      <span class="chip">Phiên bản đối chiếu: v2.12.0</span>
+      <span class="chip">Người yêu cầu: Manh Dau Sy</span>
+    </div>
+  </div>
+
+  <!-- ============ TLDR ============ -->
+  <div class="tldr">
+    <b class="t">Tóm tắt nhanh</b>
+    <ul>
+      <li><b>Nền móng rất chắc</b>: lớp an toàn (quarantine, protected paths, never-raise), 172 test, đo dung lượng thực (freed_real) — đây là lợi thế cạnh tranh thật sự, phải giữ và nhân rộng.</li>
+      <li><b>Nút thắt lớn nhất</b>: <code>ui/app.py</code> 4.045 dòng / 117 method — mọi cải tiến tính năng đều chậm lại vì cắt sửa trong 1 file khổng lồ. Cần tách module trước khi mở rộng.</li>
+      <li><b>Cỗ máy quét là nơi tạo giá trị x100</b>: quét song song + cache kết quả + treemap "tiền nào ở đâu" sẽ biến Disk Cleaner từ "quét chậm, thấy ít" thành "quét nhanh, thấy hết, sửa được ngay".</li>
+      <li><b>Thêm 12 tính năng mới</b> (Large-file finder, Duplicate finder, App cleaner, lịch dọn trong GUI…), <b>sửa 10</b>, <b>bỏ 6</b> — chi tiết ở Phần 3.</li>
+      <li><b>Giao diện sáng mới</b>: design token chuẩn WCAG AA, bỏ 100% màu cứng, có mockup sống động ngay trong tài liệu này (Phần 4).</li>
+    </ul>
+  </div>
+
+  <!-- ============ TOC ============ -->
+  <div class="toc">
+    <b class="t">Mục lục</b>
+    <ol>
+      <li><a href="#s1">Review toàn dự án — bức tranh hiện tại</a></li>
+      <li><a href="#s2">Nâng cấp tính năng gấp 100 lần</a></li>
+      <li><a href="#s3">Thêm / Sửa / Xóa tính năng</a></li>
+      <li><a href="#s4">Thiết kế giao diện màu sáng mới</a></li>
+      <li><a href="#s5">Lộ trình triển khai &amp; đo lường</a></li>
+    </ol>
+  </div>
+
+  <!-- ============ SECTION 1 ============ -->
+  <section id="s1">
+    <h2><span class="no">01</span> Review toàn dự án — bức tranh hiện tại</h2>
+
+    <h3>1.1 Số liệu nhanh</h3>
+    <div class="stats">
+      <div class="stat"><div class="v">9.014</div><div class="l">dòng Python (cleaner/core/network/safety/ui)</div></div>
+      <div class="stat"><div class="v">4.045</div><div class="l">dòng riêng ui/app.py — 10 class, 117 method App</div></div>
+      <div class="stat"><div class="v">47</div><div class="l">rule dọn rác (rules.yaml), 3 mức</div></div>
+      <div class="stat"><div class="v">172</div><div class="l">test PASS (Xvfb), pyflakes sạch</div></div>
+      <div class="stat"><div class="v">6</div><div class="l">trang GUI + CLI đầy đủ + auto/schedule/monitor</div></div>
+    </div>
+
+    <h3>1.2 Kiến trúc hiện tại</h3>
+    <ul>
+      <li><b>core/</b> — system_info, process_manager, memory_cleaner, optimize (chuỗi 1-click), health score, startup, privilege.</li>
+      <li><b>cleaner/</b> — engine (rules.yaml), scanner, clean (quarantine/permanent), quarantine (index + lock + fsync), sysclean (Windows services/DISM/apt/snap/kernels), orphan_detector, scheduler, single_instance, action_log.</li>
+      <li><b>network/</b> — info, speed, dns, refresh, diag, ports, hogs (7 module hoàn chỉnh cho tab Mạng).</li>
+      <li><b>safety/</b> — protected paths/processes (realpath, fail-closed).</li>
+      <li><b>ui/app.py</b> — toàn bộ GUI: theme, nav, 6 trang, dialog, task queue nền.</li>
+      <li><b>main.py / auto_clean.py</b> — CLI + headless auto-clean + schedule (cron/schtasks) + monitor.</li>
+    </ul>
+
+    <h3>1.3 Điểm mạnh cần giữ và nhân rộng</h3>
+    <table>
+      <tr><th style="width:26%">Điểm mạnh</th><th>Bằng chứng trong code</th></tr>
+      <tr><td><b>An toàn là ưu tiên số 1</b></td><td>Mặc định vào quarantine; xóa vĩnh viễn phải chọn rõ; protected-path kiểm tra <code>realpath</code> chống symlink; fail-closed khi không chắc; guard PID-reuse; kill process hệ thống bị chặn cứng.</td></tr>
+      <tr><td><b>Báo số thật, không "vẽ"</b></td><td><code>freed_real</code> đo disk_usage trước/sau trên đúng ổ chứa file; quarantined bytes không tính là đã giải phóng; lỗi scan/thư mục khóa được báo instead of nuốt im lặng.</td></tr>
+      <tr><td><b>Rules-driven</b></td><td>Thêm rule mới chỉ cần sửa <code>rules.yaml</code>, không đụng code — 47 rule gồm cả Windows Update cache, DISM, Delivery Optimization (dùng cmdlet chính chủ).</td></tr>
+      <tr><td><b>Kỷ luật test cao</b></td><td>172 test chạy được cả GUI dưới Xvfb; regression test đi trước khi sửa (test-clean-effectiveness, test-quarantine với test đa tiến trình).</td></tr>
+      <tr><td><b>Quarantine bền vững</b></td><td>Ghi recovery record + fsync <b>trước khi</b> di chuyển file; khóa RMW giữa các luồng <i>và</i> tiến trình (flock/msvcrt); từ chối ghi đè khi index hỏng; prune_stale dọn rác index.</td></tr>
+      <tr><td><b>Automation thật</b></td><td>auto_clean headless (chỉ rule low-risk), schedule cron/schtasks, monitor RAM/disk — chạy được không cần GUI.</td></tr>
+    </table>
+
+    <h3>1.4 Điểm yếu / nợ kỹ thuật (sắp theo mức độ)</h3>
+    <table>
+      <tr><th style="width:22%">Vùng</th><th>Vấn đề</th><th>Tác động</th><th style="width:9%">Mức</th></tr>
+      <tr><td>UI — kiến trúc</td><td><code>ui/app.py</code> 4.045 dòng, 1 class App 117 method; theme dùng hack <code>_repaint_theme()</code> đi hết widget tree remap màu cứng.</td><td>Mọi tính năng mới đều cắt sửa file khổng lồ; theme toggle mong manh (đã từng mất state, từng quét sót màu cũ); khó test UI.</td><td><span class="b red">CAO</span></td></tr>
+      <tr><td>Scanner — tốc độ</td><td>Quét tuần tự từng rule, mỗi file 1 lượt stat; rule mức 3 quét cả ổ <code>C:\</code> bằng pattern; không cache, không song song, không progress theo %.</td><td>Trên máy nhiều file, quét mức 2/3 mất hàng phút; user chờ không biết còn lâu không; "xóa được ít" một phần do quét chậm nên hay dừng sớm.</td><td><span class="b red">CAO</span></td></tr>
+      <tr><td>Scanner — hiển thị</td><td>Kết quả chỉ là số + mẫu 5 file; không có treemap/thư mục lớn nhất; <code>MAX_PATHS</code> cắt 10k path chỉ có cờ <code>truncated</code>.</td><td>User không "nhìn thấy tiền ở đâu" → không tin app dọn hết; không quyết định được thứ gì đáng xóa.</td><td><span class="b ylw">TB</span></td></tr>
+      <tr><td>Dashboard</td><td>Health Score phải bấm Refresh mới tính (màn hình chụp: "--/100"); không có xu hướng (trend) RAM/disk/rác theo thời gian; Recommended actions tĩnh.</td><td>"Quản lý RAM" trở nên bị động; app không ghi nhớ hay đề xuất gì dựa trên lịch sử.</td><td><span class="b ylw">TB</span></td></tr>
+      <tr><td>Processes</td><td>Bảng chỉ PID/RAM/CPU/User; không có Disk IO, Network IO, đường dẫn file, chữ ký; không kill theo cây (con cháu); không tự refresh chọn được.</td><td>Kém hơn hẳn Task Manager; kill app "ngoan cố" vẫn phải mở Task Manager.</td><td><span class="b ylw">TB</span></td></tr>
+      <tr><td>Quarantine GUI</td><td>Không tìm kiếm/lọc, không tổng dung lượng + xu hướng, restore từng mục; purge chỉ chạy khi bấm.</td><td>Quantrantine đầy mà user không biết; khôi phục nhiều file thủ công.</td><td><span class="b grn">THẤP</span></td></tr>
+      <tr><td>Automation UX</td><td>Schedule/monitor chỉ có CLI; không tray icon, không thông báo native, lịch dọn không chỉnh được từ GUI.</td><td>Tính năng "phased 4" mạnh nhưng ẩn; user phổ thông không biết nó tồn tại.</td><td><span class="b ylw">TB</span></td></tr>
+      <tr><td>i18n</td><td>Chuỗi UI hardcode tiếng Anh; README tiếng Việt; audience chính là user Việt.</td><td>Người Việt không quen tiếng Anh mất phương hướng; không mở rộng thị trường được.</td><td><span class="b ylw">TB</span></td></tr>
+      <tr><td>CLI</td><td>Không có <code>--json</code> đầu ra máy đọc được; log <code>action_log.jsonl</code> không rotate.</td><td>Khó viết script/tự động hóa xung quanh; log phình vô hạn.</td><td><span class="b grn">THẤP</span></td></tr>
+      <tr><td>Packaging</td><td>Đã có PyInstaller cho Windows; chưa có cơ chế kiểm tra cập nhật; chưa ký exe.</td><td>User không biết có bản mới; SmartScreen cảnh báo.</td><td><span class="b grn">THẤP</span></td></tr>
+    </table>
+
+    <h3>1.5 Đánh giá từng tính năng hiện có</h3>
+    <table>
+      <tr><th style="width:20%">Tính năng</th><th style="width:12%">Trạng thái</th><th>Giới hạn hiện tại</th><th style="width:26%">Tiềm năng x100</th></tr>
+      <tr><td>Overview / Dashboard</td><td><span class="b grn">Ổn định</span></td><td>Gauge tĩnh, Health phải bấm, không trend</td><td>Bảng điều khiển "sống": auto-health, trend 24h, đề xuất việc theo dữ liệu thật</td></tr>
+      <tr><td>Processes</td><td><span class="b grn">Ổn định</span></td><td>3 cột, kill đơn, không IO/mạng</td><td>Trung tâm quản trị tiến trình: IO, cây kill, profile từng app</td></tr>
+      <tr><td>Disk Cleaner</td><td><span class="b grn">Ổn định</span></td><td>Quét tuần tự, thấy ít, không treemap</td><td>Quét song song + cache + treemap + exclusion editor → dọn được nhiều hơn <i>hẳn</i></td></tr>
+      <tr><td>Quarantine</td><td><span class="b grn">Rất tốt</span></td><td>Thiếu tìm kiếm/thống kê trong GUI</td><td>Trung tâm phục hồi có thống kê + tự động dọn hạn</td></tr>
+      <tr><td>Network</td><td><span class="b grn">Đầy đủ</span></td><td>Đo theo lần bấm; không giám sát liên tục</td><td>Băng thông realtime theo app + lịch sử + wizard chẩn đoán</td></tr>
+      <tr><td>Startup</td><td><span class="b acc">Cơ bản</span></td><td>Chỉ đếm/khóa reg Run, không bật/tắt</td><td>Bật/tắt + đo impact + khuyến nghị (dựa startup impact chuẩn Windows)</td></tr>
+      <tr><td>Automation</td><td><span class="b acc">Cơ bản</span></td><td>CLI-only, không tray</td><td>Tray + thông báo + lịch dọn trong GUI + báo cáo tuần</td></tr>
+    </table>
+  </section>
+
+  <!-- ============ SECTION 2 ============ -->
+  <section id="s2">
+    <h2><span class="no">02</span> Nâng cấp tính năng gấp 100 lần</h2>
+    <p class="lead">"x100" không phải lời hô hào: mỗi mục dưới đây định nghĩa <b>Hiện tại → Mục tiêu</b> bằng chỉ số đo được (KPI), kèm cách làm đúng chỗ trong kiến trúc sẵn có. Trọng tâm đặt vào 3 trụ: <b>quét nhanh &amp; thấy hết</b>, <b>thông minh theo dữ liệu</b>, <b>một chạm cho việc lặp lại</b>.</p>
+
+    <div class="fcard">
+      <h3>2.1 · Disk Cleaner — bộ máy quét thế hệ 2 <span class="b red">ưu tiên số 1</span></h3>
+      <div class="fx">
+        <div class="now"><div class="tt">Hiện tại</div>
+          Quét tuần tự; mỗi rule đi cây 1 lần; không cache; level 3 quét <code>C:\</code> toàn phần theo pattern — chậm, tốn IO; kết quả = số + 5 mẫu file; không có progress %.
+        </div>
+        <div class="next"><div class="tt">Mục tiêu x100</div>
+          <ul style="margin-left:16px">
+            <li><b>Quét song song</b> — thread pool (mặc định 4 worker) chia theo thư mục gốc của từng rule; IO-bound nên python threading là đủ, không cần multiprocessing.</li>
+            <li><b>Scan cache</b> — lưu kết quả lần trước (path, mtime, size) vào <code>%LOCALAPPDATA%\CleanBoost\scan_cache.json</code>; lần sau chỉ re-stat thư mục có mtime đổi → quét lại mức 2 dưới 3 giây.</li>
+            <li><b>Treemap "Tiền ở đâu"</b> — nhóm file thành thư mục cha, vẽ Top-10 khối lớn nhất (canvas/ttk frame tỉ lệ diện tích) → user thấy ngay 3 GB browser cache nằm ở profile nào.</li>
+            <li><b>Progress thật</b> — scanner chấp nhận <code>progress_cb(rule_done, rules_total, current_dir)</code>; GUI hiện progress bar per-group thay vì spinner mù.</li>
+            <li><b>Exclusion editor</b> — user thêm thư mục "đừng bao giờ đụng" (merge vào protected paths của phiên user, không đụng danh sách hệ thống).</li>
+            <li><b>Safe deep-clean</b> — thay pattern toàn ổ bằng engine "large folder finder" (mục 3.1): quét theo kích thước thư mục, an toàn và nhanh hơn pattern ngây thơ.</li>
+          </ul>
+        </div>
+      </div>
+      <div class="kpi"><b>KPI:</b> quét mức 1 &lt; 2s · mức 2 &lt; 8s (máy 500k file, cache nóng) · user nhìn thấy ≥ 95% dung lượng rác thật · progress hiển thị 100% thời gian quét.</div>
+    </div>
+
+    <div class="fcard">
+      <h3>2.2 · Overview — bảng điều khiển sống <span class="b acc">P0</span></h3>
+      <div class="fx">
+        <div class="now"><div class="tt">Hiện tại</div>Gauge RAM/CPU/Disk; Health Score "--/100" chờ bấm; Quick actions 2 nút; banner đỏ khi nguy hiểm.</div>
+        <div class="next"><div class="tt">Mục tiêu x100</div>
+          <ul style="margin-left:16px">
+            <li><b>Health tự tính</b> — sampler nền 30s đã có (<code>_tick_dashboard</code>): cộng luôn phép tính health (không cần scan → chỉ RAM/disk/startup/last-clean; junk penalty 0 như hiện công thức cho phép).</li>
+            <li><b>Trend 24h</b> — ring buffer in-memory + flush vào <code>action_log.jsonl</code> mỗi 10 phút; vẽ sparkline RAM/CPU/disk 24h bằng canvas 200×40 → trả lời "máy sáng nay có bị gì không".</li>
+            <li><b>Recommended actions thông minh</b> — engine gợi ý dựa dữ liệu thật: RAM &gt; 85% trong 10 phút → "Emergency RAM release"; quarantine &gt; 1 GB → "Xóa vĩnh viễn khu cách ly để lấy lại chỗ"; chưa dọn 14 ngày → "Lên lịch dọn chủ nhật"; DNS latency cao → "Quick Refresh". Mỗi đề xuất là 1 nút chạy luôn.</li>
+            <li><b>Before/After</b> — sau mỗi lần dọn hiện thẻ so sánh: RAM trước/sau, ping trước/sau, GB thu hồi (đã có đủ số trong <code>optimize.report</code> và <code>clean_rules.summary</code>).</li>
+          </ul>
+        </div>
+      </div>
+      <div class="kpi"><b>KPI:</b> Health hiển thị trong &lt; 2s sau mở app, không cần bấm · 100% lần dọn có before/after · ≥ 1 đề xuất đúng bối cảnh mỗi phiên dùng.</div>
+    </div>
+
+    <div class="fcard">
+      <h3>2.3 · Processes — trung tâm quản trị tiến trình <span class="b acc">P1</span></h3>
+      <div class="fx">
+        <div class="now"><div class="tt">Hiện tại</div>Bảng PID/RAM/CPU/User; tìm kiếm; End/Force kill có bảo vệ; friendly names; chi tiết 1 dialog.</div>
+        <div class="next"><div class="tt">Mục tiêu x100</div>
+          <ul style="margin-left:16px">
+            <li><b>Đủ cột Task Manager</b> — thêm Disk (MB/s), Network (Mbps), CPU tích lũy, đường dẫn exe; psutil <code>io_counters()</code> hỗ trợ sẵn.</li>
+            <li><b>Live refresh chọn được</b> — toggle 2s/5s/tắt; giữ selection qua refresh (đã có fix re-select, chuẩn hóa).</li>
+            <li><b>Kill tree</b> — liệt kê con cháu (<code>p.children(recursive=True)</code>), tùy chọn "kết thúc cả con" cho app treo.</li>
+            <li><b>Per-process sparkline</b> — chọn 1 process → panel nhỏ vẽ RAM/CPU 60 giây của đúng process đó, trả lời "con này có ăn RAM liên tục không".</li>
+            <li><b>Cảnh báo lạm dụng</b> — process mới mở &gt; 500 MB → đẩy lên đầu danh sách nhãn "mới mở", tránh user gián điệp lẫn lộn.</li>
+          </ul>
+        </div>
+      </div>
+      <div class="kpi"><b>KPI:</b> bảng render &lt; 300ms với 500 process · mọi cột sort O(n log n) ổn định · kill tree thành công &gt; 95% case "app không chịu chết".</div>
+    </div>
+
+    <div class="fcard">
+      <h3>2.4 · Network — từ "đo thủ công" sang giám sát liên tục <span class="b acc">P1</span></h3>
+      <div class="fx">
+        <div class="now"><div class="tt">Hiện tại</div>Speed test, DNS switcher có benchmark, Quick/Deep refresh, hog finder theo lần bấm, port inspector.</div>
+        <div class="next"><div class="tt">Mục tiêu x100</div>
+          <ul style="margin-left:16px">
+            <li><b>Biểu đồ băng thông realtime</b> — line chart up/down cập nhật 1s (psutil net_io_counters), lưu 60 điểm; host nào dùng nhiều nhất (mục hog) tô màu.</li>
+            <li><b>Chẩn đoán wizard</b> — "Mạng chậm?" chạy chuỗi: adapter ok? → DNS ok? → gateway ping → outside ping → MTU; mỗi bước ✅/❌ + nút sửa ngay (Quick refresh / đổi DNS / reset adapter).</li>
+            <li><b>Lịch sử speed test</b> — lưu kết quả vào action_log, vẽ xu hướng; trả lời "mạng chậm hơn tuần trước không".</li>
+          </ul>
+        </div>
+      </div>
+      <div class="kpi"><b>KPI:</b> wizard chẩn đoán &lt; 30s ra kết luận có hành động đi kèm · 0 tick CPU khi tab ẩn.</div>
+    </div>
+
+    <div class="fcard">
+      <h3>2.5 · Quarantine &amp; Startup <span class="b acc">P1–P2</span></h3>
+      <div class="fx">
+        <div class="now"><div class="tt">Hiện tại</div>Quarantine: list/restore/delete, purge 14 ngày, tìm kiếm chưa có. Startup: đếm entry Run-key, chỉ đọc.</div>
+        <div class="next"><div class="tt">Mục tiêu x100</div>
+          <ul style="margin-left:16px">
+            <li><b>Quarantine dashboard</b> — tổng dung lượng + xu hướng, ô tìm theo tên/rule/ngày, chọn nhiều để restore/delete hàng loạt, auto-prune lúc mở app (nền, không chặn UI).</li>
+            <li><b>Startup manager thật</b> — bật/tắt entry (Run-key + Startup folder + Linux .desktop), lưu backup reg để hoàn tác, cột "impact" đo bằng: RAM khởi động + có delay không; khuyến nghị tắt cho entry impact cao không rõ nguồn gốc.</li>
+          </ul>
+        </div>
+      </div>
+      <div class="kpi"><b>KPI:</b> mọi thay đổi startup hoàn tác được 1-click · quarantine không bao giờ vượt 20% ổ trống (cảnh báo + đề xuất xóa).</div>
+    </div>
+
+    <div class="fcard">
+      <h3>2.6 · Automation — tray, lịch dọn trong GUI, báo cáo tuần <span class="b acc">P1</span></h3>
+      <div class="fx">
+        <div class="now"><div class="tt">Hiện tại</div>auto_clean headless; schedule cron/schtasks qua CLI; monitor CLI in log. GUI không thấy gì.</div>
+        <div class="next"><div class="tt">Mục tiêu x100</div>
+          <ul style="margin-left:16px">
+            <li><b>Trang "Tự động hóa"</b> trong GUI — trạng thái lịch (đã cài/tắt), chỉnh giờ/tần suất, chạy thử dry-run, xem log lần chạy trước; GUI gọi chính module scheduler đang có (không viết lại).</li>
+            <li><b>System tray</b> — icon trạng thái (xanh thường/đỏ khi RAM&gt;90% hoặc ổ&lt;10%), menu: Overview, Free RAM, Dọn mức 1, Thoát; dùng <code>pystray</code> (nhẹ, thuần).</li>
+            <li><b>Thông báo native</b> — monitor phát sự kiện thay vì print: balloon "RAM 93% — bấm để giải phóng" → mở Emergency dialog.</li>
+            <li><b>Báo cáo tuần</b> — chủ nhật tổng hợp: GB đã dọn, top rule, health trung tuần → 1 trang HTML export (tái dùng style của tài liệu này).</li>
+          </ul>
+        </div>
+      </div>
+      <div class="kpi"><b>KPI:</b> user cài lịch dọn ngay trong GUI &lt; 60s · cảnh báo RAM/ổ đến tay user qua thông báo, không cần mở terminal.</div>
+    </div>
+
+    <div class="fcard">
+      <h3>2.7 · Nền tảng an toàn &amp; chất lượng <span class="b grn">đang tốt — giữ vững</span></h3>
+      <ul>
+        <li><b>Giữ nguyên triết lý</b>: quarantine mặc định, fail-closed, freed_real. Mọi tính năng mới (duplicate finder, app cleaner…) đều đi qua đúng pipeline này — không có đường tắt.</li>
+        <li><b>Backup/undo cho thay đổi hệ thống</b>: DNS đã có restore; mở rộng cho startup (export .reg) và deliver một trang "Lịch sử thay đổi" đọc từ action_log (đã log đủ, chỉ thiếu UI xem).</li>
+        <li><b>Kiểm thử Windows thật</b>: phần service/DISM/Delivery Optimization hiện chỉ mock-test trên Linux — cần 1 checklist chạy tay trên máy Windows thật mỗi bản phát hành (danh sách ở mục 5.3).</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ============ SECTION 3 ============ -->
+  <section id="s3">
+    <h2><span class="no">03</span> Thêm / Sửa / Xóa tính năng</h2>
+
+    <h3>3.1 <span class="tag-add">THÊM MỚI</span> — 12 tính năng, xếp theo giá trị/công sức</h3>
+    <table>
+      <tr><th style="width:22%">Tính năng</th><th>Giá trị</th><th style="width:8%">Ưu tiên</th><th style="width:11%">Công sức</th></tr>
+      <tr><td><b>1. Large-file finder</b></td><td>Quét top 50 file/thư mục lớn nhất (theo kích thước), xóa qua quarantine. Giải phóng nhiều GB chỉ trong 1 màn hình — trả lời trực diện phàn nàn "xóa được ít".</td><td><span class="b red">P0</span></td><td>3–4 ngày</td></tr>
+      <tr><td><b>2. Trang Tự động hóa trong GUI</b></td><td>Schedule + monitor + dry-run + log — lộ diện Phase 4 vốn ẩn trong CLI.</td><td><span class="b red">P0</span></td><td>2–3 ngày</td></tr>
+      <tr><td><b>3. Treemap dung lượng</b></td><td>Trực quan hóa kết quả quét; tin tưởng + quyết định nhanh.</td><td><span class="b red">P0</span></td><td>3 ngày</td></tr>
+      <tr><td><b>4. Exclusion editor</b></td><td>User tự bảo vệ thư mục riêng; giảm 100% rủi ro "app xóa nhầm thứ tôi cần".</td><td><span class="b red">P0</span></td><td>1–2 ngày</td></tr>
+      <tr><td><b>5. Truy i18n VI/EN</b></td><td>Bảng chuỗi JSON + hàm <code>t()</code>; UI tiếng Việt cho người Việt, mở rộng sau.</td><td><span class="b ylw">P1</span></td><td>3–4 ngày</td></tr>
+      <tr><td><b>6. System tray + thông báo</b></td><td>App "sống" nền; cảnh báo RAM/ổ thực sự tới tay user.</td><td><span class="b ylw">P1</span></td><td>2–3 ngày</td></tr>
+      <tr><td><b>7. Duplicate file finder</b></td><td>Hash từng file (blurhash nhanh theo size), nhóm trùng, xóa qua quarantine. OPT-IN vì tốn CPU.</td><td><span class="b ylw">P1</span></td><td>4–5 ngày</td></tr>
+      <tr><td><b>8. App Cleaner (uninstall leftovers)</b></td><td>Nâng orphan detector thành trang: danh sách app + "dọn sót" một lần — điểm mạnh riêng của CleanBoost.</td><td><span class="b ylw">P1</span></td><td>3 ngày</td></tr>
+      <tr><td><b>9. Boot time tracker</b></td><td>Windows Event Log / systemd-analyze: thời gian mở máy + top app kéo chậm lúc khởi động.</td><td><span class="b ylw">P1</span></td><td>2 ngày</td></tr>
+      <tr><td><b>10. Báo cáo tuần HTML</b></td><td>"Tuần này app đã giúp bạn thu hồi X GB" — tạo cảm giác giá trị, chia sẻ được.</td><td><span class="b grn">P2</span></td><td>2 ngày</td></tr>
+      <tr><td><b>11. Kiểm tra cập nhật</b></td><td>Đọc version từ GitHub release; thông báo nhẹ, không tự tải.</td><td><span class="b grn">P2</span></td><td>1 ngày</td></tr>
+      <tr><td><b>12. CLI <code>--json</code></b></td><td><code>scan/clean/status --json</code> cho script/power-user; mở đường tích hợp.</td><td><span class="b grn">P2</span></td><td>1–2 ngày</td></tr>
+    </table>
+
+    <h3>3.2 <span class="tag-edit">SỬA ĐỔI</span> — 10 điểm cần làm khác đi</h3>
+    <table>
+      <tr><th style="width:24%">Hiện trạng</th><th>Sửa thành</th><th style="width:8%">Ưu tiên</th></tr>
+      <tr><td><code>ui/app.py</code> 1 file 4.045 dòng</td><td>Tách <code>ui/theme.py</code> (design tokens + component factory), <code>ui/pages/*.py</code> mỗi trang 1 file, <code>ui/tasks.py</code> (worker queue). Không đổi hành vi — chỉ cắt file, test GUI phải vẫn pass.</td><td><span class="b red">P0</span></td></tr>
+      <tr><td>Theme repaint bằng walk widget tree</td><td>Mọi widget sinh ra từ <b>component factory</b> đăng ký callback; đổi theme = gọi factory re-apply token. Bỏ dần <code>_THEME_ROLES</code> remap sau khi mọi trang qua factory.</td><td><span class="b red">P0</span></td></tr>
+      <tr><td>Health Score chờ bấm</td><td>Tự tính khi mở app + sau mỗi lần dọn; nút Refresh chỉ để tính "full" (có scan junk).</td><td><span class="b red">P0</span></td></tr>
+      <tr><td>Hai ô tìm kiếm (topbar + trong trang Processes)</td><td>Một ô duy nhất ở topbar, context-aware theo trang đang mở; trang giữ nút bộ lọc nâng cao.</td><td><span class="b ylw">P1</span></td></tr>
+      <tr><td>Mức 3 quét <code>C:\</code> theo pattern</td><td>Thay bằng Large-file finder (theo kích thước) + giữ pattern chỉ trong thư mục user profile; an toàn + nhanh hơn nhiều.</td><td><span class="b ylw">P1</span></td></tr>
+      <tr><td>Cảnh báo scan lỗi nhét vào danh sách "failed"</td><td>Tách khu "Phạm vi quét" riêng: số thư mục cần quyền + nút "Chạy với quyền Admin" (re-launch elevate) — rõ ràng hơn gộp chung lỗi.</td><td><span class="b ylw">P1</span></td></tr>
+      <tr><td>Treeview (ttk) cách đi thủ công từng chỗ</td><td>Một style set duy nhất trong <code>ui/theme.py</code>: header, row height 34, zebra, hover, selected — áp toàn app.</td><td><span class="b ylw">P1</span></td></tr>
+      <tr><td>action_log không rotate</td><td>Rotate theo dung lượng (5 MB) giữ 5 file cũ; đọc-trend vẫn được vì chỉ đọc phần mới.</td><td><span class="b grn">P2</span></td></tr>
+      <tr><td>Monitor CLI in text</td><td>Trở thành service phát sự kiện (callback/tray/notifications), CLI chỉ là một trong các consumer.</td><td><span class="b grn">P2</span></td></tr>
+      <tr><td>Native menu (File/Navigate/Theme/Help) trùng sidebar</td><td>Giữ 1 đường điều hướng chính (sidebar theo mockup); menu native chỉ còn File(Thoát)/Help — giảm 2 nơi phải đồng bộ mỗi lần thêm trang.</td><td><span class="b grn">P2</span></td></tr>
+    </table>
+
+    <h3>3.3 <span class="tag-del">XÓA / RÚT GỌN</span> — 6 mục, kèm lý do</h3>
+    <table>
+      <tr><th style="width:30%">Bỏ gì</th><th>Lý do</th><th style="width:16%">Thay thế</th></tr>
+      <tr><td>Pattern <code>C:\</code> toàn ổ trong <code>win_deep_pattern</code></td><td>Chậm (phút), kết quả nhiễu, rủi ro khớp nhầm file hệ thống; giá trị thực thấp so với large-file finder.</td><td>Large-file finder + pattern trong %USERPROFILE%</td></tr>
+      <tr><td>Hệ thống remap màu cứng <code>_THEME_ROLES</code></td><td>Là bản vá cho lỗi tự tạo (màu hex literal); component factory triệt tiêu luôn nguyên nhân.</td><td>Design tokens + factory</td></tr>
+      <tr><td><code>clean --level 3 --all --yes</code> (CLI 1 dòng xóa hẳn mọi nhóm mức 3)</td><td>Tổ hợp cờ quá nguy hiểm cho một thao tác không hoàn tác được; vẫn giữ --all cho mức 1/2.</td><td>Mức 3 bắt buộc tương tác/chọn nhóm</td></tr>
+      <tr><td>Hai đường vào tính năng (menu + sidebar) cho mỗi trang</td><td>Chi phí đồng bộ liên tục; đã từng lệch nhau giữa các bản.</td><td>Sidebar duy nhất + phím tắt (Ctrl+1..6)</td></tr>
+      <tr><td>Nút "Refresh Health Score" như hành động chính</td><td>Sai mental model — health là trạng thái, không phải tác vụ.</td><td>Health tự cập nhật; nút chuyển xuống "chi tiết"</td></tr>
+      <tr><td>Icon/emoji rải rác trong label tiếng Anh khó hiểu (⚡, 🔴…)</td><td>Emoji render khác nhau theo Windows; không tải được bằng screen reader; thay bằng icon vector + màu ngữ nghĩa.</td><td>Bộ icon SVG mono 16px</td></tr>
+    </table>
+  </section>
+
+  <!-- ============ SECTION 4 ============ -->
+  <section id="s4">
+    <h2><span class="no">04</span> Thiết kế giao diện màu sáng mới</h2>
+
+    <h3>4.1 Nguyên tắc thiết kế (5 điều)</h3>
+    <ol>
+      <li><b>Sáng nhưng không chói</b> — nền trắng ấm nhẹ (#F6F8FC), chữ đậm đủ tương phản WCAG AA (≥ 4.5:1); hết kiểu "trắng tinh" gây mỏi mắt.</li>
+      <li><b>Màu là ngữ nghĩa</b> — xanh = hành động chính, xanh lá = an toàn/thành công, vàng = chú ý, đỏ = nguy hiểm. Không màu trang trí.</li>
+      <li><b>Một hệ token duy nhất</b> — palette, font cỡ, bo góc, bóng, spacing nằm trong <code>ui/theme.py</code>; mọi widget hỏi token, không tự chế màu.</li>
+      <li><b>Khoảng thở 8px</b> — lưới spacing 4/8/12/16/24; card cách nhau 12px, padding trong card 16px; hết cảnh "dính chữ vào viền".</li>
+      <li><b>Trạng thái luôn hiển thị</b> — loading có skeleton, rỗng có empty-state, lỗi có lời khuyên + nút sửa. Không bao giờ màn hình trắng câm lặng.</li>
+    </ol>
+
+    <h3>4.2 Design tokens — bảng màu sáng mới</h3>
+    <table>
+      <tr><th>Token</th><th>Giá trị</th><th>Dùng cho</th><th>Tương phản chữ</th></tr>
+      <tr><td><span class="sw" style="background:#F6F8FC"></span><code>bg</code></td><td>#F6F8FC</td><td>Nền cửa sổ</td><td>—</td></tr>
+      <tr><td><span class="sw" style="background:#FFFFFF"></span><code>card</code></td><td>#FFFFFF</td><td>Thẻ, bảng, panel</td><td>TXT 13.9:1 ✅</td></tr>
+      <tr><td><span class="sw" style="background:#EDF1F8"></span><code>card2</code></td><td>#EDF1F8</td><td>Header bảng, vùng phụ</td><td>TXT 12.4:1 ✅</td></tr>
+      <tr><td><span class="sw" style="background:#16203A"></span><code>txt</code></td><td>#16203A</td><td>Chữ chính</td><td>—</td></tr>
+      <tr><td><span class="sw" style="background:#5A6B87"></span><code>mut</code></td><td>#5A6B87</td><td>Chữ phụ, chú thích</td><td>5.1:1 ✅ AA</td></tr>
+      <tr><td><span class="sw" style="background:#2B63E8"></span><code>acc</code></td><td>#2B63E8</td><td>Nút chính, link, active nav</td><td>trên trắng 5.4:1 ✅ AA</td></tr>
+      <tr><td><span class="sw" style="background:#0E9F6E"></span><code>grn</code></td><td>#0E9F6E</td><td>Thành công / an toàn</td><td>trên trắng 3.9:1 (nút dùng chữ trắng ≥14px bold ✅)</td></tr>
+      <tr><td><span class="sw" style="background:#B45309"></span><code>ylw</code></td><td>#B45309</td><td>Cảnh báo (chữ/nền #FDF3E0)</td><td>trên nền vàng nhạt 4.6:1 ✅</td></tr>
+      <tr><td><span class="sw" style="background:#DC2626"></span><code>red</code></td><td>#DC2626</td><td>Nguy hiểm / delete</td><td>trên trắng 4.5:1 ✅ AA</td></tr>
+      <tr><td><span class="sw" style="background:#E3E9F3"></span><code>line</code></td><td>#E3E9F3</td><td>Đường kẻ, viền input</td><td>—</td></tr>
+    </table>
+    <p><b>Typography:</b> Segoe UI (Win) / system-ui; scale 12/13/15/18/24/30; tiêu đề -0.5px letter-spacing; số liệu dùng <b>tabular numbers</b> để bảng không nhảy cột.<br>
+    <b>Bóng &amp; bo góc:</b> card bo 12px + shadow <code>0 1px 2px rgba(22,32,58,.06), 0 8px 24px rgba(22,32,58,.07)</code>; nút bo 8px, height 34 (compact) / 40 (primary); focus ring xanh 2px cho keyboard nav.</p>
+
+    <h3>4.3 Sửa 8 lỗi cụ thể của light theme hiện tại (từ screenshot)</h3>
+    <table>
+      <tr><th style="width:34%">Lỗi nhìn thấy được</th><th>Fix</th></tr>
+      <tr><td>Ô search topbar bị cắt chữ, placeholder tràn khung</td><td>Chiều rộng min 220px, <code>placeholder_text</code> ngắn "Search…", tooltip đầy đủ; text nhập có lề 10px.</td></tr>
+      <tr><td>Badge số ở sidebar ("14") dính mép phải, hở viền</td><td>Nav pill padding phải 10px; badge đặt <code>anchor="e"</code> trong grid, pill có margin 6px hai bên.</td></tr>
+      <tr><td>Hai ô search (topbar + trong bảng) cùng lúc</td><td>Một ô duy nhất (mục 3.2); trong trang chỉ còn nút lọc nâng cao.</td></tr>
+      <tr><td>Menu bar native xám lệch tông với UI sáng</td><td>Thu gọn về File/Help (mục 3.2) hoặc ẩn hẳn; toàn bộ hành động đã có trong topbar/sidebar.</td></tr>
+      <tr><td>Row bảng cao thưa, header quá to, zebra tối</td><td>Row 34px, header 32px chữ 12px in hoa mảnh, zebra #FAFBFE, hover #F2F6FF, selected #E8F0FF + viền trái 3px xanh.</td></tr>
+      <tr><td>Thanh hành động dưới bảng (End/Force kill) chật, chữ chú thích tràn</td><td>Thanh cao 56px, nút phải 40px, chú thích mut 12px bên trái, khoảng cách 12px.</td></tr>
+      <tr><td>Health "--/100" chờ bấm giữa trang</td><td>Tự tính (mục 2.2); hiển thị dạng ring nhỏ + chữ, không chiếm ô to giữa dashboard.</td></tr>
+      <tr><td>Hai card Quick actions lệch kích thước (1 to 1 hẹp)</td><td>Grid 2 cột <code>1fr 1fr</code> đều nhau; hành động phụ xếp hàng dọc bên phải dưới Optimize.</td></tr>
+    </table>
+
+    <h3>4.4 Mockup giao diện sáng mới (render trực tiếp)</h3>
+    <p class="lead">Đây là bản dựng HTML/CSS của trang Overview theo đúng design token ở mục 4.2 — cấu trúc: topbar gọn, sidebar nhóm MONITOR/CLEANUP/SYSTEM, hàng gauge + health + đề xuất, bảng process compact.</p>
+
+    <div class="mock-frame">
+      <div class="mock-titlebar">
+        <span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span>
+        <span class="path">CleanBoost — Light UI Proposal</span>
+      </div>
+      <div class="mock">
+        <div class="m-app">
+          <div class="m-side">
+            <div class="m-brand"><div class="m-logo">🧹</div><div><div class="n">CleanBoost</div><div class="d">PRO · system care</div></div></div>
+            <div class="m-cap">MONITOR</div>
+            <div class="m-nav on"><span class="ic">▦</span> Overview</div>
+            <div class="m-nav"><span class="ic">⚙</span> Processes <span class="bdg">14</span></div>
+            <div class="m-nav"><span class="ic">◍</span> Network</div>
+            <div class="m-cap">CLEANUP</div>
+            <div class="m-nav"><span class="ic">🧽</span> Disk Cleaner</div>
+            <div class="m-nav"><span class="ic">🗄</span> Quarantine <span class="bdg">1.2 GB</span></div>
+            <div class="m-cap">SYSTEM</div>
+            <div class="m-nav"><span class="ic">⚡</span> Startup</div>
+            <div class="m-nav"><span class="ic">⏱</span> Automation</div>
+          </div>
+          <div class="m-main">
+            <div class="m-top">
+              <div><h5>Overview</h5><div class="s">Sức khỏe máy tính — cập nhật liên tục</div></div>
+              <div class="m-search">🔍 Search processes, rules…</div>
+              <div class="m-pill">🌙</div>
+              <div class="m-cta">⚡ Optimize 1-Click</div>
+            </div>
+            <div class="m-gauges">
+              <div class="m-g">
+                <div class="ring" style="background:conic-gradient(#2b63e8 0 68%, #edf1f8 68% 100%)"><span>38%</span></div>
+                <div class="t"><b>RAM</b><small>23.7 / 62.8 GB</small></div>
+              </div>
+              <div class="m-g">
+                <div class="ring" style="background:conic-gradient(#0e9f6e 0 12%, #edf1f8 12% 100%)"><span>12%</span></div>
+                <div class="t"><b>CPU</b><small>8 nhân · 42 °C</small></div>
+              </div>
+              <div class="m-g">
+                <div class="ring" style="background:conic-gradient(#b45309 0 78%, #edf1f8 78% 100%)"><span>78%</span></div>
+                <div class="t"><b>Ổ C:</b><small>còn 120 GB</small></div>
+              </div>
+            </div>
+            <div class="m-grid2">
+              <div class="m-card">
+                <h6>Đề xuất cho bạn</h6>
+                <p style="margin-bottom:8px">Dựa trên 24h gần nhất:</p>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <span class="m-btn pri">Giải phóng RAM (2 app lớn)</span>
+                  <span class="m-btn grn">Dọn 3.1 GB rác trình duyệt</span>
+                  <span class="m-btn gho">Xóa vĩnh viễn quarantine (1.2 GB)</span>
+                </div>
+              </div>
+              <div class="m-card">
+                <h6>Health Score</h6>
+                <div class="m-health">
+                  <div class="big">86<span style="font-size:13px;color:#5a6b87">/100</span></div>
+                  <p>Tốt · RAM hơi cao buổi sáng.<br>Cập nhật 10:42 — tự động</p>
+                </div>
+              </div>
+            </div>
+            <table class="m-table">
+              <tr><th>PID</th><th>Ram</th><th>CPU %</th><th>Ổ đĩa</th><th>Mạng</th><th>Tiến trình</th></tr>
+              <tr><td>464</td><td>0.5 GB</td><td>2.1</td><td><div class="m-bar"><i style="width:32%"></i></div></td><td><div class="m-bar"><i style="width:55%;background:#0e9f6e"></i></div></td><td>vibeflow</td></tr>
+              <tr><td>2289</td><td>0.3 GB</td><td>1.0</td><td><div class="m-bar"><i style="width:12%"></i></div></td><td><div class="m-bar"><i style="width:20%;background:#0e9f6e"></i></div></td><td>node</td></tr>
+              <tr><td>1255</td><td>0.1 GB</td><td>0.4</td><td><div class="m-bar"><i style="width:6%"></i></div></td><td><div class="m-bar"><i style="width:8%;background:#0e9f6e"></i></div></td><td>python3</td></tr>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="mock-note">Mockup tĩnh minh họa token ở mục 4.2 — cùng cấu trúc widget hiện có (sidebar + gauge + bảng), chỉ thay lớp trình bày.</div>
+    </div>
+
+    <h3>4.5 Triển khai kỹ thuật trên CustomTkinter</h3>
+    <ol>
+      <li><b><code>ui/theme.py</code></b> — định nghĩa <code>TOKENS = {"light": {...}, "dark": {...}}</code> + API <code>token(name)</code>, <code>apply(widget, role)</code>; component factory: <code>make_card()</code>, <code>make_btn(level=…)</code>, <code>make_table()</code>, <code>make_gauge()</code>. Mọi widget cũ chuyển dần sang factory.</li>
+      <li><b>ttk style tập trung</b> — Treeview/Scrollbar/Progress trong 1 hàm <code>style_ttk(theme)</code>; gọi lại khi đổi theme (thay cho remap).</li>
+      <li><b>Dark theme giữ nguyên token</b> — mọi trang viết theo token tự ăn theo dark (đối chiếu bảng màu dark v2.10 đã chuẩn hóa).</li>
+      <li><b>Icons</b> — bộ SVG mono render PNG 2x bằng Pillow (đã có pillow trong requirements); màu icon follow <code>token("txt"/"mut"/"acc")</code>.</li>
+      <li><b>Motion</b> — chỉ 2 loại: hover 120ms đổi nền, skeleton pulse 1.2s; không animation làm chậm Tk mainloop.</li>
+      <li><b>Kiểm chấp nhận</b> — mỗi trang chụp ảnh 1240×780 light + dark, đối chiếu contrast chữ bằng script đo WCAG; toàn bộ GUI test phải pass không sửa logic.</li>
+    </ol>
+  </section>
+
+  <!-- ============ SECTION 5 ============ -->
+  <section id="s5">
+    <h2><span class="no">05</span> Lộ trình triển khai &amp; đo lường</h2>
+
+    <h3>5.1 Phases</h3>
+    <div class="phase">
+      <div class="ph">Phase A — Nền móng (1–1.5 tuần)</div>
+      <div class="pt">Tách ui/theme.py + component factory · sửa 8 lỗi light theme (4.3) · Health auto · một ô search duy nhất</div>
+    </div>
+    <div class="phase">
+      <div class="ph">Phase B — Máy quét x100 (1.5–2 tuần)</div>
+      <div class="pt">Quét song song + scan cache + progress callback · Large-file finder · Treemap · Exclusion editor · thay deep-pattern toàn ổ</div>
+    </div>
+    <div class="phase">
+      <div class="ph">Phase C — Trí tuệ &amp; tự động (1.5–2 tuần)</div>
+      <div class="pt">Recommended actions + before/after · trend 24h · trang Automation + tray + thông báo · Quarantine dashboard · Startup manager</div>
+    </div>
+    <div class="phase">
+      <div class="ph">Phase D — Phủ rộng (1–2 tuần)</div>
+      <div class="pt">i18n VI/EN · Processes nâng cao (IO, kill tree, sparkline) · Network realtime + wizard · báo cáo tuần · CLI --json · kiểm tra cập nhật</div>
+    </div>
+
+    <h3>5.2 Chỉ số thành công</h3>
+    <table>
+      <tr><th>Chỉ số</th><th>Hiện tại</th><th>Mục tiêu sau 4 phase</th></tr>
+      <tr><td>Thời gian quét mức 2 (máy 500k file)</td><td>tens of giây–phút</td><td>&lt; 8 giây (cache nóng) · &lt; 25 giây (lạnh)</td></tr>
+      <tr><td>Dung lượng rác "nhìn thấy" trên treemap</td><td>chỉ số + 5 mẫu</td><td>≥ 95% tổng bytes tìm được</td></tr>
+      <tr><td>Health Score hiển thị sau mở app</td><td>chờ bấm</td><td>&lt; 2 giây, tự động</td></tr>
+      <tr><td>User cài lịch dọn tự động</td><td>chỉ CLI</td><td>trong GUI &lt; 60 giây</td></tr>
+      <tr><td>Ngôn ngữ UI</td><td>EN only</td><td>VI + EN, chuyển 1 chạm</td></tr>
+      <tr><td>Kích thước file UI lớn nhất</td><td>4.045 dòng</td><td>&lt; 800 dòng/file, mọi trang tách riêng</td></tr>
+      <tr><td>Test suite</td><td>172 pass</td><td>≥ 220 pass, vẫn xanh trên Xvfb</td></tr>
+    </table>
+
+    <h3>5.3 Rủi ro &amp; cách giảm thiểu</h3>
+    <table>
+      <tr><th style="width:34%">Rủi ro</th><th>Giảm thiểu</th></tr>
+      <tr><td>Tách file UI làm hỏng widget contract mà test đang dựa (<code>p_tree</code>, <code>_scan_checks</code>, C_*…)</td><td>Giữ nguyên tên thuộc tính/contract; tách theo từng trang 1 PR; full suite sau mỗi PR; không đổi logic khi cắt file.</td></tr>
+      <tr><td>Quét song song gây IO spike làm máy khựng</td><td>Worker mặc định 4, tự giảm còn 2 khi CPU &gt; 85% hoặc on-battery; throttle theo <code>psutil.cpu_percent</code>.</td></tr>
+      <tr><td>Scan cache lỗi stale (file đổi giữa chừng)</td><td>Cache chỉ dùng cho <b>hiển thị</b>; trước khi clean luôn re-stat từng path (đã là hành vi hiện tại của clean_rules).</td></tr>
+      <tr><td>Tính năng mới (duplicate/app cleaner) tốn CPU</td><td>Toàn bộ OPT-IN, chạy trong worker có nút hủy, giới hạn throttle; không bao giờ chạy mặc định.</td></tr>
+      <tr><td>Phần Windows-specific (service/DISM/cmdlet) không test được trên Linux</td><td>Giữ mock-test + bổ sung checklist chạy tay trên Windows thật mỗi release (đã liệt kê ở 2.7); log hành động đủ chi tiết để debug từ xa.</td></tr>
+      <tr><td>Light theme new tokens làm sai màu chỗ còn màu cứng</td><td>Chạy script quét hex literal trong ui/ — phải về 0 trước khi merge (tương tự test <code>os.remove</code> đã có).</td></tr>
+    </table>
+  </section>
+
+  <footer>
+    <div>CleanBoost — Đề xuất cải tiến toàn diện · 29/11/2026</div>
+    <div>Review dựa trên source v2.12.0 · 172 test PASS · tài liệu tự chứa, mở bằng trình duyệt bất kỳ</div>
+  </footer>
+</div>
+</body>
+</html>

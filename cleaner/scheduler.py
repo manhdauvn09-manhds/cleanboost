@@ -107,8 +107,11 @@ def _install_linux():
                        ".venv/bin/pip install -r requirements.txt")
     if not os.path.exists(script):
         return False, "Missing auto_clean.py in the project root."
-    line = (f"0 3 * * 0 {py} {root}/auto_clean.py "
-            f">> {root}/auto_clean.log 2>&1")
+    # Security audit 2026-11: quote the paths — cron runs the line via
+    # /bin/sh, so an install directory containing spaces (or a crafted
+    # path) would otherwise execute the wrong tokens.
+    line = (f"0 3 * * 0 \"{py}\" \"{root}/auto_clean.py\" "
+            f">> \"{root}/auto_clean.log\" 2>&1")
     try:
         r = subprocess.run(["crontab", "-l"], capture_output=True, text=True,
                            timeout=30)

@@ -26,7 +26,11 @@ def _prime_cpu():
 
 def list_processes(sort_by: str = "memory", limit: int = 20,
                    include_system: bool = False) -> list:
-    """Process list; blocked system processes are hidden by default."""
+    """Process list; blocked system processes are hidden by default.
+
+    v2.13.0: also collects cumulative disk I/O bytes (read+write) where
+    the OS exposes them — shown as a column on the Processes page.
+    """
     _prime_cpu()
     time.sleep(0.4)
     me = _me()
@@ -42,6 +46,12 @@ def list_processes(sort_by: str = "memory", limit: int = 20,
             with p.oneshot():
                 rss = p.memory_info().rss
                 cpu = p.cpu_percent()
+                try:
+                    io = p.io_counters()
+                    io_bytes = io.read_bytes + io.write_bytes
+                except (AttributeError, PermissionError,
+                        psutil.AccessDenied):
+                    io_bytes = None
             rows.append({
                 "pid": info["pid"],
                 "name": name,
@@ -49,6 +59,7 @@ def list_processes(sort_by: str = "memory", limit: int = 20,
                 "mine": bool(me) and user.lower().endswith(me),
                 "rss": rss,
                 "cpu": cpu,
+                "io": io_bytes,
                 "state": state,
             })
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
@@ -56,6 +67,57 @@ def list_processes(sort_by: str = "memory", limit: int = 20,
     key = (lambda r: r["rss"]) if sort_by == "memory" else (lambda r: r["cpu"])
     rows.sort(key=key, reverse=True)
     return rows[:limit]
+
+
+def kill_tree(pid: int) -> tuple:
+    """Kill a process AND its descendants (stubborn app case).
+
+    Children are collected first (recursively), then terminated bottom-
+    up so a parent cannot respawn them mid-flight. Returns (ok, message).
+    Protected system processes are refused exactly like kill_process().
+    """
+    try:
+        parent = psutil.Process(pid)
+        name = parent.name() or f"PID {pid}"
+    except psutil.NoSuchProcess:
+        return False, "The process no longer exists."
+    except psutil.AccessDenied:
+        return False, "Cannot read process info (higher rights needed)."
+
+    if protected.check_process(name, pid) == "block":
+        return False, (
+            f"{name} (PID {pid}) is a PROTECTED system process — "
+            "refusing to kill to avoid crashing the OS."
+        )
+    try:
+        children = parent.children(recursive=True)
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        children = []
+    killed, failed = 0, 0
+    # Bottom-up: children first. Protected system children are SKIPPED,
+    # never killed (same guarantee as kill_process).
+    for proc in reversed(children):
+        try:
+            cname = proc.name() or ""
+            if protected.check_process(cname, proc.pid) == "block":
+                failed += 1
+                continue
+            proc.terminate()
+            killed += 1
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            failed += 1
+    psutil.wait_procs(children, timeout=3)
+    for proc in children:
+        try:
+            if proc.is_running():
+                proc.kill()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+    ok, msg = kill_process(pid, force=True)
+    if not ok:
+        return ok, msg
+    return True, (f"Ended {name} (PID {pid}) and {killed} child "
+                  "process(es)." if killed else msg)
 
 
 def kill_process(pid: int, force: bool = False):

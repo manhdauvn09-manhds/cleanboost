@@ -5,6 +5,7 @@ purge_expired, and the read-only retry helper. Runs on Linux too.
 Run:  python -m unittest discover -s tests -v
 """
 import os
+import multiprocessing
 import sys
 import tempfile
 import unittest
@@ -13,6 +14,11 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from cleaner import quarantine as Q  # noqa: E402
+
+
+def _put_from_process(quarantine_root, source, result_queue):
+    Q.root = lambda: quarantine_root
+    result_queue.put(Q.put(source))
 
 
 class QuarantineCase(unittest.TestCase):
@@ -128,6 +134,80 @@ class QuarantineCase(unittest.TestCase):
                 f.write(b"x" * size)
         item = Q.put(d)
         self.assertEqual(item["size"], 300)
+
+    def test_put_saves_recovery_record_before_moving_source(self):
+        source = self._make_source("safe.txt")
+        with mock.patch("cleaner.quarantine._save",
+                        side_effect=OSError("index write failed")):
+            item = Q.put(source)
+
+        self.assertIn("error", item)
+        self.assertTrue(os.path.isfile(source))
+        self.assertEqual(Q.list_items(), [])
+
+    def test_put_refuses_corrupt_index_without_moving_source(self):
+        source = self._make_source("safe.txt")
+        index_path = os.path.join(self.tmp.name, "index.json")
+        with open(index_path, "w", encoding="utf-8") as f:
+            f.write("not valid json")
+
+        item = Q.put(source)
+
+        self.assertIn("index", item["error"].lower())
+        self.assertTrue(os.path.isfile(source))
+        with open(index_path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "not valid json")
+
+    def test_put_fails_closed_when_protection_check_errors(self):
+        source = self._make_source("safe.txt")
+        with mock.patch("safety.protected.is_protected_path",
+                        side_effect=RuntimeError("protection unavailable")):
+            item = Q.put(source)
+
+        self.assertIn("validate", item["error"].lower())
+        self.assertTrue(os.path.isfile(source))
+
+    def test_concurrent_process_puts_keep_all_index_entries(self):
+        ctx = multiprocessing.get_context("spawn")
+        results = ctx.Queue()
+        sources = [self._make_source(f"parallel_{index}.txt")
+                   for index in range(4)]
+        workers = [ctx.Process(target=_put_from_process,
+                               args=(self.tmp.name, source, results))
+                   for source in sources]
+        try:
+            for worker in workers:
+                worker.start()
+            returned = [results.get(timeout=20) for _ in workers]
+            for worker in workers:
+                worker.join(timeout=20)
+
+            self.assertTrue(all(worker.exitcode == 0 for worker in workers))
+            self.assertTrue(all("error" not in item for item in returned))
+            self.assertEqual(len(Q.list_items()), len(sources))
+            self.assertTrue(all(not os.path.exists(source) for source in sources))
+        finally:
+            for worker in workers:
+                if worker.is_alive():
+                    worker.terminate()
+                    worker.join()
+            results.close()
+            results.join_thread()
+
+    def test_destroy_all_does_not_overwrite_corrupt_index(self):
+        item = Q.put(self._make_source("preserve.txt"))
+        stored = os.path.join(self.tmp.name, item["stored"])
+        index_path = os.path.join(self.tmp.name, "index.json")
+        with open(index_path, "w", encoding="utf-8") as f:
+            f.write("not valid json")
+
+        ok, _msg, summary = Q.delete_all()
+
+        self.assertFalse(ok)
+        self.assertEqual(summary["deleted"], 0)
+        self.assertTrue(os.path.isfile(stored))
+        with open(index_path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "not valid json")
 
     def test_prune_stale_removes_missing_and_keeps_existing(self):
         gone = Q.put(self._make_source("gone.txt"))

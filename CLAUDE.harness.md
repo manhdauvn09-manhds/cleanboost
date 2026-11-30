@@ -54,7 +54,7 @@ what is inside it. Run the installer with `-MergeGuides` / `--merge-guides`.
 - **Lowest layer sets the ceiling:** the weakest governance layer caps the whole
   system's assurance; don't advertise more safety than the weakest link gives.
 
-## Key Conventions (C1–C10)
+## Key Conventions (C1–C17)
 
 - **C1 — Native layout:** use the agent tool's native config dir (`.claude/`);
   project memory lives in `CLAUDE.md`.

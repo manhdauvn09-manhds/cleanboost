@@ -13,7 +13,7 @@ PowerShell each, twice per call -- measured 12-11-2026):
   POST /hook/post-tool-use  tool-calls.log, ledger entry (queued, ONE writer),
                             qa-gate (casan-policies governance.qa_gate).
   GET  /health              {ok, version, pid, uptime_s, p50_ms, p95_ms, ...}
-  POST /shutdown
+  POST /shutdown           needs X-Harnessd-Admin = the secret in <state>/harnessd/admin-<port>.token (H2)
 
 One daemon per machine and user serves every project: the harness root is found
 from the `cwd` of each hook payload. Policy files are cached per root and reloaded
@@ -38,6 +38,7 @@ CLI: harnessd.py serve|start|ensure|stop|status|bench|guard [--home <root>] [--p
 stdlib only.
 """
 import hashlib
+import hmac
 import json
 import os
 import random
@@ -54,7 +55,7 @@ from queue import Empty, Full, Queue
 import urllib.error
 import urllib.request
 
-VERSION = "0.3.2"   # 0.3.2 (22-11): B-113 portal_url origin pin before any credential leaves
+VERSION = "0.3.3"   # 0.3.3 (23-11): H1 policy root from the granted folder, H2 /shutdown secret + no browser requests
 HANDOVER_WAIT_S = 20.0
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -149,6 +150,52 @@ def find_root(start):
             return None
         p = parent
     return None
+
+
+_POLICY_FILES = ("risk-policy.yaml", "tool-registry.json")
+
+
+def find_policy_root(start):
+    """The nearest ancestor (or `start`) whose .harness/control holds the policy files, else None.
+    H1 (23-11): a bare `.harness` directory is not a policy root -- `mkdir x/.harness && cd x`
+    used to make the daemon read policy from x, find nothing, and allow everything."""
+    if not start:
+        return None
+    p = os.path.abspath(start)
+    for _ in range(40):
+        ctl = os.path.join(p, ".harness", "control")
+        if all(os.path.isfile(os.path.join(ctl, n)) for n in _POLICY_FILES):
+            return p
+        parent = os.path.dirname(p)
+        if parent == p:
+            return None
+        p = parent
+    return None
+
+
+def policy_root(payload, home=None):
+    """Which project's policy judges this hook payload (H1, 23-11).
+
+    1. The folder the session was GRANTED, read from the transcript path (Claude Code writes it
+       under ~/.claude/projects/<key of the folder it was opened on>) -- the same source C17 uses.
+       `cwd` cannot move a session out of it: cd-ing into a subfolder, or into another project,
+       never swaps the policy that judges the session.
+    2. No transcript (another caller, the cold path): the nearest ancestor of `cwd` that holds
+       the policy files -- never a bare `.harness`.
+    3. HARNESS_ROOT, then the daemon's home.
+    Honest scope (C10): the transcript path is in the payload Claude Code sends; a caller that
+    forges payloads can name any root. That caller is already past the hook."""
+    cwd = payload.get("cwd") or ""
+    try:
+        groot, src = wscope.granted_root(payload, find_root(cwd))
+    except Exception:  # noqa: BLE001 -- fall through to the cwd rule
+        groot, src = None, ""
+    if groot and str(src).startswith("transcript"):
+        g = find_policy_root(groot)
+        if g:
+            return g
+    return (find_policy_root(cwd) or find_policy_root(os.environ.get("HARNESS_ROOT") or "")
+            or home or find_root(cwd))
 
 
 def registry_candidates(name, tools):
@@ -931,6 +978,11 @@ class Daemon:
         self.stats = Stats()
         self.writer = LedgerWriter(cfg.get("ledger_queue_max"))
         self.token = os.environ.get("HARNESSD_TOKEN", "")
+        # H2 (23-11): /shutdown needs THIS daemon's own secret, written to a per-user state file
+        # only local clients (`stop`, `ensure`) read. The hook token above stays as it was:
+        # Claude Code sends $HARNESSD_TOKEN, empty on every machine, and refusing that would
+        # fail every hook open.
+        self.admin_token = uuid.uuid4().hex + uuid.uuid4().hex
         self.log_path = os.path.join(state_dir(), "harnessd.log")
         self.stop_event = threading.Event()
         self.server = None
@@ -972,6 +1024,16 @@ class Daemon:
                   "takeover_from": self.takeover_from})
         return s
 
+    def write_admin_token(self):
+        try:
+            p = admin_token_path(self.port)
+            fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(self.admin_token)
+            os.replace(p + ".tmp", p)
+        except OSError as e:
+            self.log(event="admin_token_write_failed", error=str(e))
+
     def write_state(self):
         try:
             with open(state_path(), "w", encoding="utf-8") as f:
@@ -981,10 +1043,7 @@ class Daemon:
             pass
 
     def resolve_root(self, payload):
-        root = find_root(payload.get("cwd") or "")
-        if not root:
-            root = find_root(os.environ.get("HARNESS_ROOT") or "") or self.home
-        return root
+        return policy_root(payload, self.home)
 
     def idle_loop(self):
         limit = float(self.cfg.get("idle_exit_minutes") or 0) * 60
@@ -1076,7 +1135,19 @@ class Daemon:
                     return True
                 return (self.headers.get("X-Harnessd-Token") or "") == daemon.token
 
+            def _from_a_browser(self):
+                """H2 (23-11): a web page can POST here (no-cors) and, after DNS rebinding, with any
+                Host. Hook clients send neither an Origin nor a foreign Host."""
+                if self.headers.get("Origin") is not None:
+                    return True
+                host = (self.headers.get("Host") or "").strip().lower()
+                return bool(host) and host not in {"127.0.0.1:%d" % daemon.port, "localhost:%d" % daemon.port,
+                                                   "[::1]:%d" % daemon.port, "127.0.0.1", "localhost"}
+
             def do_GET(self):
+                if self._from_a_browser():
+                    daemon.stats.add("other", 0, unauthorized=True)
+                    return self._send(403, {"error": "browser requests are refused"})
                 if self.path.rstrip("/") == "/health":
                     return self._send(200, daemon.health())
                 daemon.stats.add("other", 0, unrouted=True)
@@ -1084,18 +1155,29 @@ class Daemon:
 
             def do_POST(self):
                 t0 = time.perf_counter()
-                if not self._authorized():
+                n = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(n) if n else b""   # read first: answering before draining resets the socket
+                path = self.path.rstrip("/")
+                if self._from_a_browser():
+                    daemon.stats.add("other", 0, unauthorized=True)
+                    daemon.log(event="refused", why="browser request", path=self.path,
+                               origin=str(self.headers.get("Origin") or "")[:80])
+                    return self._send(403, {"error": "browser requests are refused"})
+                if path == "/shutdown":
+                    got = self.headers.get("X-Harnessd-Admin") or ""
+                    if not hmac.compare_digest(got.encode("utf-8"), daemon.admin_token.encode("utf-8")):
+                        daemon.stats.add("other", 0, unauthorized=True)
+                        daemon.log(event="refused", why="/shutdown without the daemon secret")
+                        return self._send(401, {"error": "shutdown needs the daemon secret (harnessd.py stop)"})
+                elif not self._authorized():
                     daemon.stats.add("other", 0, unauthorized=True)
                     return self._send(401, {"error": "bad token"})
-                n = int(self.headers.get("Content-Length") or 0)
-                raw = self.rfile.read(n) if n else b""
                 try:
                     payload = json.loads(raw.decode("utf-8", "replace")) if raw else {}
                     if not isinstance(payload, dict):
                         payload = {}
                 except ValueError:
                     payload = {}
-                path = self.path.rstrip("/")
                 if path == "/shutdown":
                     self._send(200, {"ok": True, "stopping": True})
                     daemon.log(event="shutdown", by="request")
@@ -1151,6 +1233,7 @@ class Daemon:
             self.server = _Server(("127.0.0.1", self.port), Handler)
         self.writer.start()
         threading.Thread(target=self.idle_loop, daemon=True).start()
+        self.write_admin_token()   # before state.json: a client that sees this pid can stop it
         self.write_state()   # the previous daemon reads this pid as "the new one serves"
         self.log(event="start", pid=os.getpid(), port=self.port, home=self.home, version=VERSION,
                  takeover_from=self.takeover_from)
@@ -1173,6 +1256,11 @@ class Daemon:
                     os.remove(state_path())
             except OSError:
                 pass
+            try:
+                if read_admin_token(self.port) == self.admin_token:   # not a successor's secret
+                    os.remove(admin_token_path(self.port))
+            except OSError:
+                pass
 
 
 # ----------------------------------------------------------------- client side
@@ -1185,10 +1273,25 @@ def health(port, timeout=1.0):
         return None
 
 
+def admin_token_path(port):
+    return os.path.join(state_dir(), "admin-%d.token" % int(port))
+
+
+def read_admin_token(port):
+    try:
+        with open(admin_token_path(port), encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 def post(port, path, obj, timeout=10.0, token=""):
+    headers = {"Content-Type": "application/json", "X-Harnessd-Token": token or os.environ.get("HARNESSD_TOKEN", "")}
+    if path.rstrip("/") == "/shutdown":
+        # H2: the running daemon's own secret. A daemon older than 0.3.3 ignores the header.
+        headers["X-Harnessd-Admin"] = read_admin_token(port)
     req = urllib.request.Request("http://127.0.0.1:%d%s" % (int(port), path), method="POST",
-                                 data=json.dumps(obj).encode("utf-8"),
-                                 headers={"Content-Type": "application/json", "X-Harnessd-Token": token or os.environ.get("HARNESSD_TOKEN", "")})
+                                 data=json.dumps(obj).encode("utf-8"), headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         raw = r.read().decode("utf-8")
         return r.status, (json.loads(raw) if raw.strip() else {})
@@ -1402,7 +1505,7 @@ def main(argv):
             payload = json.loads(sys.stdin.buffer.read().decode("utf-8-sig", "replace") or "{}")   # B-97: BOM-proof
         except ValueError:
             return 0
-        root = find_root(payload.get("cwd") or "") or home
+        root = policy_root(payload, home)
         v = evaluate_pre(root, payload)
         if v["decision"] == "deny":
             record_deny(root, payload, v)

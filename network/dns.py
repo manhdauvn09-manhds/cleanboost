@@ -13,6 +13,7 @@ Never raises — returns (ok, message[, data]).
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -38,13 +39,17 @@ def _ip_regex():
 
 
 def _config_dir():
-    if sys.platform == "win32":
-        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-        d = os.path.join(base, "CleanBoost")
-    else:
-        d = os.path.join(os.path.expanduser("~"), ".config", "cleanboost")
-    os.makedirs(d, exist_ok=True)
-    return d
+    # Security audit 2026-11: reuse ui.theme.config_dir() so DNS backups
+    # land in the same resilient per-user dir as every other setting
+    # (the old copy here crashed on a read-only home and could desync
+    # from the theme/exclusions location).
+    try:
+        from ui.theme import config_dir
+        return config_dir()
+    except Exception:  # noqa: BLE001
+        d = os.path.join(os.path.expanduser("~"), ".cleanboost")
+        os.makedirs(d, exist_ok=True)
+        return d
 
 
 def _backup_path():
@@ -62,6 +67,27 @@ def _run(argv, timeout=30):
         return -1, "Command timed out."
     except Exception as e:  # noqa: BLE001
         return -1, f"Command error: {e}"
+
+
+def _valid_ip(value) -> bool:
+    """Strict IPv4/IPv6 check (security audit 2026-11).
+
+    DNS values travel into `netsh` argv; a crafted value cannot inject
+    a shell (list argv, no shell), but it COULD alter netsh semantics
+    (e.g. the literal words `static`/`dhcp`/`index=`) or smuggle
+    junk into the adapter config. Only real IPs pass.
+    """
+    if not isinstance(value, str) or not value or len(value) > 45:
+        return False
+    if re.search(r"\s", value):  # no whitespace smuggled into netsh argv
+        return False
+    try:
+        import ipaddress
+        # canonical form must equal the input (rejects leading-zero and
+        # padded tricks like "1.1.1.1\n" or "008.8.8.8")
+        return str(ipaddress.ip_address(value)) == value
+    except ValueError:
+        return False
 
 
 def get_active_adapter():
@@ -172,6 +198,13 @@ def set_dns(primary, secondary=None, adapter=None):
             return denied
         if sys.platform != "win32":
             return False, "DNS switching is only supported on Windows."
+        # Security audit 2026-11: strict IP validation BEFORE any netsh
+        # call — presets are safe, but this is a public API and the
+        # values end up in network configuration.
+        if not _valid_ip(primary):
+            return False, f"Not a valid DNS IP address: {primary!r}"
+        if secondary and not _valid_ip(secondary):
+            return False, f"Not a valid DNS IP address: {secondary!r}"
         adapter = adapter or get_active_adapter()
         if not adapter:
             return False, "Could not find the active network adapter."
@@ -241,6 +274,13 @@ def restore_dns(adapter=None):
         if not adapter:
             return False, "Could not find the network adapter to restore."
         dns = backup.get("dns") or []
+        # Security audit 2026-11: the backup file is user-writable —
+        # never feed its contents into netsh unvalidated.
+        dns = [d for d in dns if _valid_ip(d)]
+        if len(dns) != len(backup.get("dns") or []):
+            return False, ("Saved DNS backup contains invalid values — "
+                           "refusing to apply it. Set DNS manually or use "
+                           "a preset.")
         if dns:
             ok, msg = _apply_static(adapter, dns[0],
                                     dns[1] if len(dns) > 1 else None)

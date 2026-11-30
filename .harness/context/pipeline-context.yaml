@@ -1,0 +1,7 @@
+# pipeline-context pointer store (H1) -- auto-built by harness-context-build.
+# Sub-agents read this to discover inputs WITHOUT re-scanning the repo.
+generated_at: "2026-11-22T16:18:43Z"
+srs_path: ""
+spec_path: ""
+tech_stack: ["python"]
+artifact_paths: ["cleaner", "core", "network", "safety", "ui", "docs", "tests", "contracts", ".harness"]

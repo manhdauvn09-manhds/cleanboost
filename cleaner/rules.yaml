@@ -42,15 +42,17 @@ rules:
     level: 1
     os: [windows]
     paths:
-      - "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Cache"
-      - "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Code Cache"
-      - "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\GPUCache"
-      - "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Cache"
-      - "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Code Cache"
-      - "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\GPUCache"
-      - "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Default\\Cache"
-      - "%LOCALAPPDATA%\\CocCoc\\Browser\\User Data\\Default\\Cache"
-      - "%LOCALAPPDATA%\\CocCoc\\Browser\\User Data\\Default\\Code Cache"
+      - "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Cache"
+      - "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Code Cache"
+      - "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\GPUCache"
+      - "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Service Worker\\CacheStorage"
+      - "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Cache"
+      - "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Code Cache"
+      - "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\GPUCache"
+      - "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Service Worker\\CacheStorage"
+      - "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Cache"
+      - "%LOCALAPPDATA%\\CocCoc\\Browser\\User Data\\*\\Cache"
+      - "%LOCALAPPDATA%\\CocCoc\\Browser\\User Data\\*\\Code Cache"
       - "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Cache"
       - "%APPDATA%\\Mozilla\\Firefox\\Profiles\\*\\cache2"
     patterns: ["*"]
@@ -220,7 +222,7 @@ rules:
     default_on: true
     action: delete
     impact: "Windows re-downloads updates if needed. Safe."
-    note: "Stops the wuauserv service before deleting, restarts it after"
+    note: "Stops update services; clears only downloaded update payloads; services restart after"
 
   - id: win_dism_cleanup
     name: "WinSxS cleanup (DISM)"
@@ -244,8 +246,9 @@ rules:
     min_age_days: 0
     requires_admin: true
     risk: medium
-    default_on: true
+    default_on: false
     action: quarantine
+    permanent_only: true
     impact: "You will no longer be able to roll back to the previous Windows version."
     warning: "Deleting it means no rollback to the previous Windows"
 
@@ -320,30 +323,28 @@ rules:
     default_on: false
     action: quarantine
     impact: "Only .msp patches older than 30 days. Original .msi files are untouched."
-    note: "Never deletes original .msi files - only .msp older than 30 days"
+    note: "Not enabled: Installer is protected because deleting its cache can break app repair/uninstall."
 
   - id: win_delivery_opt
     name: "Delivery Optimization cache"
     level: 2
     os: [windows]
-    paths:
-      - "%SystemRoot%\\SoftwareDistribution\\DeliveryOptimization"
-      - "%PROGRAMDATA%\\Microsoft\\Windows\\DeliveryOptimization"
-    patterns: ["*"]
-    exclude: []
-    min_age_days: 0
+    special: delivery_opt_cache
     requires_admin: true
     risk: low
     default_on: true
-    action: quarantine
+    action: delete
     impact: "Windows re-downloads it if update sharing is needed."
 
   # ================= MỨC 3 — CHUYÊN SÂU (admin + xác nhận) =================
+  # v2.13.0: was a whole-drive "C:\" pattern walk — minutes of IO for noisy
+  # results. Scoped to the user profile (where user-recoverable junk lives);
+  # whole-drive space recovery is the Large-file finder's job now.
   - id: win_deep_pattern
-    name: "Deep junk patterns on C:"
+    name: "Deep junk patterns (user profile)"
     level: 3
     os: [windows]
-    paths: ["C:\\"]
+    paths: ["%USERPROFILE%"]
     patterns: ["*.tmp", "*.temp", "*.log", "*.bak", "*.old", "*.dmp", "*.chk", "thumbs.db"]
     exclude: []
     min_age_days: 1
@@ -351,8 +352,8 @@ rules:
     risk: medium
     default_on: true
     action: quarantine
-    impact: "Only junk matched by pattern (*.tmp, *.log...) - protected system folders excluded."
-    note: "Protected system folders (System32, WinSxS, Installer) and Documents/Desktop/Downloads/Pictures/Videos are never touched. Matched files go to quarantine (restorable) - review before Delete permanently. Scan may take a while"
+    impact: "Only junk matched by pattern (*.tmp, *.log...) in your user profile - protected folders excluded."
+    note: "Protected system folders (System32, WinSxS, Installer) and Documents/Desktop/Downloads/Pictures/Videos are never touched. Matched files go to quarantine (restorable) - review before Delete permanently. To recover space across the whole drive use Find large files"
 
   - id: win_dev_caches
     name: "Developer caches (npm/pip/cargo/...)"
@@ -549,6 +550,27 @@ rules:
     action: quarantine
     impact: "Games/apps rebuild shaders - first run may be slightly slower."
 
+  - id: win_gpu_shader_cache
+    name: "GPU shader caches (NVIDIA/AMD/Intel)"
+    level: 2
+    os: [windows]
+    paths:
+      - "%LOCALAPPDATA%\\NVIDIA\\DXCache"
+      - "%LOCALAPPDATA%\\NVIDIA\\GLCache"
+      - "%LOCALAPPDATA%\\NVIDIA Corporation\\NV_Cache"
+      - "%LOCALAPPDATA%\\AMD\\DxCache"
+      - "%LOCALAPPDATA%\\AMD\\GLCache"
+      - "%LOCALAPPDATA%\\Intel\\ShaderCache"
+    patterns: ["*"]
+    exclude: []
+    min_age_days: 1
+    requires_admin: false
+    risk: low
+    default_on: true
+    action: quarantine
+    impact: "Compiled shader caches only. Graphics drivers/apps rebuild them; the first game launch may stutter briefly."
+    note: "No driver packages or game data are touched"
+
   - id: win_teams_cache
     name: "Microsoft Teams cache"
     level: 1
@@ -599,6 +621,24 @@ rules:
     note: "This folder often grows large over time"
     impact: "Only old scan history is lost - protection is unaffected."
 
+  - id: win_user_crash_dumps
+    name: "Old user crash dumps (WER/DumpStack)"
+    level: 2
+    os: [windows]
+    paths:
+      - "%LOCALAPPDATA%\\CrashDumps"
+      - "%LOCALAPPDATA%\\Microsoft\\Windows\\WER\\ReportArchive"
+      - "%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportArchive"
+    patterns: ["*.dmp", "*.mdmp", "*.hdmp", "*.wer"]
+    exclude: []
+    min_age_days: 7
+    requires_admin: false
+    risk: medium
+    default_on: false
+    action: quarantine
+    impact: "Old app crash diagnostics only. Review before deletion if you are troubleshooting crashes."
+    note: "Optional; only files older than 7 days"
+
   - id: win_driver_installers
     name: "Leftover driver installers (C:/NVIDIA, C:/AMD, C:/Intel)"
     level: 2
@@ -635,12 +675,13 @@ rules:
     paths: ["%LOCALAPPDATA%\\Microsoft\\Office\\16.0\\OfficeFileCache"]
     patterns: ["*"]
     exclude: []
-    min_age_days: 1
+    min_age_days: 7
     requires_admin: false
-    risk: low
-    default_on: true
+    risk: medium
+    default_on: false
     action: quarantine
-    impact: "Office/OneDrive re-syncs when you open files."
+    impact: "May contain files waiting to sync; review before removing or deleting."
+    note: "Opt-in: verify OneDrive/Office has finished syncing before cleanup"
 
   - id: win_steam_temp
     name: "Steam temp files (unfinished downloads)"

@@ -1,12 +1,12 @@
 {
     "name":  "standard-governance",
-    "version":  "1.8.35",
-    "content_hash":  "0900a373d06b058193079655647469c026209a4055e2e7c4eb9fcc28b94abf7a",
-    "installed_at":  "2026-11-23T01:17:49.1394186+09:00",
+    "version":  "1.8.36",
+    "content_hash":  "94ccb679647f0039b51f16e8be5a9877d8310f794b90423ee1d5d204f34560fd",
+    "installed_at":  "2026-11-23T20:00:22.4757922+09:00",
     "status":  "complete",
     "counts":  {
-                   "installed":  212,
-                   "kept":  0,
+                   "installed":  206,
+                   "kept":  6,
                    "conflict":  0,
                    "skipped":  0
                },
@@ -235,7 +235,7 @@
                       "path":  ".harness/control/casan-policies.yaml",
                       "sha256":  "34a9b5a4bce5776bf7c04dd8042740d024fe4eefe985680b63f3982d48104555",
                       "installed_sha256":  "34a9b5a4bce5776bf7c04dd8042740d024fe4eefe985680b63f3982d48104555",
-                      "state":  "installed"
+                      "state":  "kept"
                   },
                   {
                       "path":  ".harness/control/comprehension-gate.json",
@@ -275,15 +275,15 @@
                   },
                   {
                       "path":  ".harness/control/release-index.json",
-                      "sha256":  "538504fac0981631a27e0f3ac97b9061d16753c6d3c06c0484aa7ea703f8ffc5",
-                      "installed_sha256":  "538504fac0981631a27e0f3ac97b9061d16753c6d3c06c0484aa7ea703f8ffc5",
+                      "sha256":  "3a2ce2ca585404b1dd5456a4f17a3df226b7cb20a8ebf1809a2533c69ebe0a39",
+                      "installed_sha256":  "3a2ce2ca585404b1dd5456a4f17a3df226b7cb20a8ebf1809a2533c69ebe0a39",
                       "state":  "installed"
                   },
                   {
                       "path":  ".harness/control/risk-policy.yaml",
                       "sha256":  "0bb3259c7a4de0a3c5fd7aba83e4108dd59e5a0fa5f5ce859189596314c54cfe",
                       "installed_sha256":  "0bb3259c7a4de0a3c5fd7aba83e4108dd59e5a0fa5f5ce859189596314c54cfe",
-                      "state":  "installed"
+                      "state":  "kept"
                   },
                   {
                       "path":  ".harness/control/risk-registry.yaml",
@@ -307,7 +307,7 @@
                       "path":  ".harness/control/sensitive-paths.json",
                       "sha256":  "2458bbc92910b7cf3a38e15c51c4f9b5964d0c7f2bbe0d28d355d27d0cdbe2a1",
                       "installed_sha256":  "2458bbc92910b7cf3a38e15c51c4f9b5964d0c7f2bbe0d28d355d27d0cdbe2a1",
-                      "state":  "installed"
+                      "state":  "kept"
                   },
                   {
                       "path":  ".harness/control/session-roles.json",
@@ -319,7 +319,7 @@
                       "path":  ".harness/control/token-pricing.json",
                       "sha256":  "3853dcfb0b638e3912fe6c151520b31c16d225d467a154343fb440f18dfb1b52",
                       "installed_sha256":  "3853dcfb0b638e3912fe6c151520b31c16d225d467a154343fb440f18dfb1b52",
-                      "state":  "installed"
+                      "state":  "kept"
                   },
                   {
                       "path":  ".harness/control/tool-registry.json",
@@ -349,7 +349,7 @@
                       "path":  ".harness/eval/golden/golden-cases.jsonl",
                       "sha256":  "ef02a2c8e9bc89195a462ff0f0b5eaa18cd44bc8a3a3b7872f7d65d4d266e94f",
                       "installed_sha256":  "ef02a2c8e9bc89195a462ff0f0b5eaa18cd44bc8a3a3b7872f7d65d4d266e94f",
-                      "state":  "installed"
+                      "state":  "kept"
                   },
                   {
                       "path":  ".harness/eval/judge/judge-rubric.md",
@@ -899,8 +899,8 @@
                   },
                   {
                       "path":  ".harness/scripts/lib/harnessd.py",
-                      "sha256":  "0ec0c65744f4735981c105e2e4bda18dd70fd57c4b59ae223c4198418c480b12",
-                      "installed_sha256":  "0ec0c65744f4735981c105e2e4bda18dd70fd57c4b59ae223c4198418c480b12",
+                      "sha256":  "e4437b74eea2a8d548cb13dca31513df055a9f105c9969a1b21630d63ebb4abd",
+                      "installed_sha256":  "e4437b74eea2a8d548cb13dca31513df055a9f105c9969a1b21630d63ebb4abd",
                       "state":  "installed"
                   },
                   {
@@ -1193,8 +1193,8 @@
                   },
                   {
                       "path":  "CLAUDE.harness.md",
-                      "sha256":  "4163804cfb40a464d6e51374d0aaa303519651b7d1999973269b26675ea54fa7",
-                      "installed_sha256":  "4163804cfb40a464d6e51374d0aaa303519651b7d1999973269b26675ea54fa7",
+                      "sha256":  "203fd1ddd69559c231d38c144f0c05291f8f5c45ebf650b72e99741ba1dfba03",
+                      "installed_sha256":  "203fd1ddd69559c231d38c144f0c05291f8f5c45ebf650b72e99741ba1dfba03",
                       "state":  "installed"
                   },
                   {
@@ -1213,7 +1213,7 @@
                       "path":  "contracts/project.yaml",
                       "sha256":  "87dc5dc36bbd19cb9bf94389ee25888f57381c5c7b955c972429ee9d7157132d",
                       "installed_sha256":  "5731c50d6ff64cab38d8cd728facdff1512fdeed4db1e19900dd1c28e37b4d52",
-                      "state":  "installed"
+                      "state":  "kept"
                   },
                   {
                       "path":  "contracts/tool-contracts.yaml",

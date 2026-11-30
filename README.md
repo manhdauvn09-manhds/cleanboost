@@ -1,6 +1,30 @@
-# CleanBoost — Phase 4 (tự động hóa)
+# CleanBoost — Phase 4 (tự động hóa) + v2.13.0
 
 App quản lý RAM/CPU + dọn file rác, chạy trên Windows 10/11 và Linux.
+
+## Mới ở v2.13.0
+
+- **Quét song song + cache**: rule chạy đồng thời (thread pool), progress bar
+  theo % thật; quét lại trong 5 phút dùng cache (chỉ để hiển thị, dọn luôn
+  re-stat từng file).
+- **Find large files**: top file nặng nhất trong vùng user, xóa qua
+  quarantine — Disk Cleaner → *Find large files* hoặc
+  `python main.py large-files`.
+- **Treemap "tiền ở đâu"**: sau mỗi lần quét, các nhóm dung lượng lớn nhất
+  hiển thị dạng khối tỉ lệ (bấm để xem chi tiết).
+- **Exclusions**: danh sách thư mục "không bao giờ đụng" do user tự quản —
+  tab *Automation → Manage exclusions* (`exclusions.txt` trong config dir).
+- **Trang Automation trong GUI**: lịch dọn Chủ nhật 03:00, chạy an toàn
+  ngay (chỉ level-1 + quarantine), báo cáo tuần HTML, log hoạt động.
+- **Dashboard sống**: Health Score tự tính khi mở app (không cần bấm),
+  xu hướng RAM/CPU/Disk 24h, dải "For you, right now" đề xuất việc theo
+  dữ liệu thật.
+- **Processes nâng cao**: cột Disk I/O, nút *End tree* (kết thúc cả tiến
+  trình con), tìm kiếm duy nhất ở topbar.
+- **CLI máy đọc được**: `status --json`, `scan --level N --json`,
+  `large-files --json`, `report --json`.
+- **Deep clean an toàn hơn**: rule pattern toàn ổ C đổi thành quét trong
+  %USERPROFILE% (nhanh hơn nhiều, ít nhiễu; thu hồi cả ổ dùng large-files).
 
 ## Chạy nhanh trên Windows (không cần build exe)
 
@@ -37,7 +61,8 @@ GUI cũng tự hiện banner đỏ ở tab Tổng quan khi RAM > 90% hoặc ổ 
   font/icon cache, **dữ liệu mồ côi của app đã gỡ** (mặc định không tick),
   patch cache, Delivery Optimization. Linux: apt clean, snap cũ, /var/log,
   kernel cũ (giữ bản đang chạy + 2 bản mới), orphan.
-- **Mức 3 — Chuyên sâu** (admin + xác nhận từng nhóm): quét pattern toàn ổ C,
+- **Mức 3 — Chuyên sâu** (admin + xác nhận từng nhóm): quét pattern trong
+  user profile (v2.13.0: thay cho quét toàn ổ C),
   cache dev (npm/pip/cargo... — OPT-IN, mặc định tắt), docker prune,
   🔴 tắt Hibernate, 🔴 xóa restore point cũ (giữ mới nhất),
   🔴 DISM ResetBase (không undo được). Các mục 🔴 luôn tắt mặc định và có
@@ -122,6 +147,8 @@ hiện UAC prompt chuẩn của Windows (không bypass).
 - **Hỏi lại trước khi kill**: `explorer.exe`, `dwm.exe`... (kill gây nháy màn hình).
 - **Không bao giờ quét/xóa**: `C:\Windows\System32`, `WinSxS`,
   `C:\Windows\Installer`, `Program Files`, thư mục `Documents/Desktop/Downloads`.
+- **Exclusions của user** (v2.13.0): thư mục bạn thêm vào danh sách sẽ không
+  bao giờ bị quét/xóa, áp dụng cho scan, large-files và clean.
 - `scan` là dry-run thuần túy: chỉ đọc và tính toán.
 
 ## Thêm rule dọn rác mới

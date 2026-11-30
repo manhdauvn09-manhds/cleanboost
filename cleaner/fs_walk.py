@@ -38,11 +38,11 @@ def prune_junction_dirs(root, dirs):
                if not is_junction(os.path.join(root, d))]
 
 
-def safe_walk(top, max_depth=MAX_WALK_DEPTH):
+def safe_walk(top, max_depth=MAX_WALK_DEPTH, onerror=None):
     """Like os.walk (topdown), but prunes junctions and caps depth."""
     top = os.fspath(top)
     base_depth = top.rstrip(os.sep).count(os.sep)
-    for root, dirs, files in os.walk(top, onerror=lambda e: None):
+    for root, dirs, files in os.walk(top, onerror=onerror or (lambda _e: None)):
         if root.count(os.sep) - base_depth >= max_depth:
             dirs[:] = []
         else:

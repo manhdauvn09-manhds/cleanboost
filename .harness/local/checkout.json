@@ -1,0 +1,9 @@
+{
+    "format":  "checkout-credential/1",
+    "portal_url":  "https://harness-portal.new-co-work.com",
+    "project_id":  "82d9cc80694b4c4197780f7dd9fc47b8",
+    "checkout_id":  "76a4568638ca46dcaa7688caa024c55b",
+    "device_id":  "be79e65d8bbb40529c03f5c94c3e916b",
+    "checkout_credential":  "dpapi-v1:AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAAW5aLvI7wckuyg9xOMav0TgAAAAACAAAAAAAQZgAAAAEAACAAAAAUifGx5/6jzvbk5KSQUUWgx1QKLt2TSlnqd1CMFERw/wAAAAAOgAAAAAIAACAAAABfFCi7x+VMp3xDPmz6Yn949U/tslFFN1CdbeONdQQU5TAAAADaGV+TxIeHUMJZcoocDUH1Nl511+Yw1VRfiAyJeDPfVqUUHbxJEqN8LAUO+6u1HfZAAAAAsJmgkyWccpIiOqvV/wotFM9Gn3uq6WRQOociEHVk1Ij49/Si/AnAHhqJsNi0Z1QCSQoB57YWgyfVzKrldAQlFQ==",
+    "device_credential":  "dpapi-v1:AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAAW5aLvI7wckuyg9xOMav0TgAAAAACAAAAAAAQZgAAAAEAACAAAACc3K8qhd7HZKUUO8NZFe0wboAel9cEzbdCA88lrpkj9AAAAAAOgAAAAAIAACAAAACmKA5uzQ9zygRblzYrrwkG2cEv3qU0LakhgEEOLV/s8DAAAACeQiBkCAbIEb3mcmgxrSdpvLaeFN1BxdAI2h40NR6fkZqq+zyetfrDud9YElf2zARAAAAAa9RFk8cJUKaoJDoKF1UiKIDZg7hmCVKOkWtpkL6339+Wlwu99vzfT+3BZTlEC7Rl/fmw34rj0hCim7X7ckjeQA=="
+}
