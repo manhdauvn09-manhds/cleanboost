@@ -141,6 +141,36 @@ def btn_colors(level):
     }[level]
 
 
+def normalize_table(mode):
+    """Map EVERY known palette value (both modes, all generations) to
+    its canonical value in `mode`.
+
+    Used by App._repaint_theme() so a widget painted with the OTHER
+    theme's color — or a stale one from an older release — snaps to the
+    active theme instead of staying mixed (the "white boxes on dark"
+    bug). Soft banner colors and accents are included.
+    """
+    surfaces = THEMES.get(mode, THEMES["dark"])
+    table = {}
+    for role, (darks, lights) in _THEME_ROLES.items():
+        if role in ("grn", "ylw", "red", "acc", "acc_hov", "acc_btn",
+                    "acc_btn_hov", "danger", "danger_hov", "ok", "ok_hov"):
+            target = ACCENTS.get(role.upper())
+        else:
+            target = surfaces.get(role.upper())
+        if not target:
+            continue
+        for c in (*darks, *lights):
+            # First-wins: the light palette collapses CARD2/BTN2 (and
+            # TXT/BTN2_TXT) to the same hex, and the primary surface/text
+            # roles come first — a secondary role must not steal them.
+            table.setdefault(c.lower(), target)
+    for mode_values in SOFT.values():
+        for key, value in mode_values.items():
+            table[value.lower()] = SOFT[mode][key]
+    return table
+
+
 # ------------------------- contrast helpers -------------------------
 def _hex_rgb(value):
     v = value.strip().lstrip("#")

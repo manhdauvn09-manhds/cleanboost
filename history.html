@@ -38,6 +38,47 @@
 <main>
 
 <div class="version">
+  <h2>v2.13.1 — Giao diện khớp mockup đề xuất: nav rail trái + gauge ngang + thẻ đề xuất/health</h2>
+  <div class="date">2026-11-29 — User yêu cầu "đẹp như mockup" (de-xuat-cai-tien-toan-dien.html §4.4)</div>
+
+  <div class="entry">
+    <h3>Shell mới</h3>
+    <ul>
+      <li><b>Left nav rail</b> (trước là menu ngang): brand + nhóm MONITOR/CLEANUP/SYSTEM, pill active nền xanh chữ trắng, badge số bên phải từng dòng, footer gồm rights badge + Help + version. _build_sidebar sống lại và thành layout chính; mọi widget contract giữ nguyên (search_var, page_title, opt_btn, status_lbl, _pages...).</li>
+      <li>Topbar gọn: ô search pill + nút theme (🌙) + CTA "⚡ Optimize 1-Click". Hero card "Your PC, at a glance" bị BỎ — Optimize/Light cleanup/Review apps chuyển thành chip trong thẻ đề xuất.</li>
+      <li><b>Fix layout:</b> rail phải pack TRƯỚC work area — pack sau làm cả sidebar rơi xuống dưới content.</li>
+      <li><b>Fix placeholder search:</b> CustomTkinter bug xác minh riêng lẻ — CTkEntry gắn textvariable KHÔNG BAO GIỜ vẽ placeholder_text; thay bằng floating label tự quản, ẩn/hiện theo trace.</li>
+    </ul>
+  </div>
+
+  <div class="entry">
+    <h3>Dashboard theo mockup</h3>
+    <ul>
+      <li>Hàng 1: 3 thẻ metric (ring trái, label đậm + subtitle live phải — "38.5 / 62.8 GB", "8 cores", "91% free"); ring không còn chữ label trùng.</li>
+      <li>Hàng 2: thẻ "FOR YOU, RIGHT NOW" (chip Optimize xanh / Clean memory xanh lá / Review apps) + thẻ HEALTH SCORE (ring + điểm + breakdown + <b>sparkline trend 24h</b> nhúng vào trong thẻ).</li>
+      <li>Bỏ action shelf 2 card cũ — mọi hành động nằm trong thẻ đề xuất; emergency giữ nguyên contract (emergency_btn).</li>
+      <li>Health card wraplength 190 — hết cảnh chữ tràn mép phải.</li>
+    </ul>
+  </div>
+
+  <div class="entry">
+    <h3>Theme</h3>
+    <ul>
+      <li>Fresh install mặc định <b>light</b> (mockup); theme.txt vẫn được tôn trọng — máy đang dark bấm 🌙 một lần để chuyển.</li>
+    </ul>
+  </div>
+
+  <div class="entry">
+    <h3>Verification</h3>
+    <ul>
+      <li><b>221/221 test PASS</b> (+3 test theme normalize v2.13.1 giữ nguyên); pyflakes sạch.</li>
+      <li>Ảnh đối chiếu: preview/v2131-light-overview.png vs mockup §4.4 — cùng cấu trúc sidebar/gauges/advice/health.</li>
+    </ul>
+  </div>
+
+</div>
+
+<div class="version">
   <h2>v2.13.0 — Đề xuất cải tiến toàn diện: máy quét x100, dashboard sống, giao diện sáng mới</h2>
   <div class="date">2026-11-29 — User yêu cầu thực hiện đề xuất cải tiến (de-xuat-cai-tien-toan-dien.html): Phase A+B+C+D</div>
 

@@ -54,12 +54,14 @@ def _theme_cfg_path():
 
 
 def _load_theme():
+    """v2.13.1: fresh installs default to the NEW LIGHT theme (the
+    proposal mockup); an explicit choice in theme.txt always wins."""
     try:
         with open(_theme_cfg_path(), encoding="utf-8") as f:
             m = f.read().strip()
-            return m if m in THEMES else "dark"
+            return m if m in THEMES else "light"
     except OSError:
-        return "dark"
+        return "light"
 
 
 def set_theme(mode):
@@ -1274,6 +1276,10 @@ class App(ctk.CTk):
 
         self._build_main()
         _style_window_controls(self)
+        # v2.13.1: normalize any widget that ended up with the OTHER
+        # theme's colors (mixed startup state / stale theme.txt) so the
+        # app NEVER opens with white ghosts on dark or vice versa.
+        self._repaint_theme()
         self._show_page("dash")
 
         self._tick_dashboard()
@@ -1592,18 +1598,30 @@ class App(ctk.CTk):
             pass
 
     def _repaint_theme(self):
-        """Recolor every existing widget for the newly-loaded theme.
+        """Recolor every existing widget for the CURRENT theme.
 
         v2.10.0: the theme toggle used to only reassign the C_* globals —
         widgets built with literal hex colors kept the old palette, so the
-        light theme never actually rendered. Walk the tree and remap every
-        color-bearing property through _THEME_REMAP (old/new, dark/light).
+        light theme never actually rendered.
+
+        v2.13.1 FIX: normalize to the ACTIVE theme instead of flipping to
+        "the other mode". The old flip-map left MIXED states unfixed —
+        widgets painted with light colors on a dark app (white ghost
+        boxes, dark text on dark cards, exactly what a user reported on
+        Windows after a theme toggle) stayed broken because flipping
+        light→dark→light kept drifting. The normalize table maps ANY
+        known palette value (dark OR light, incl. soft banner colors) to
+        the current mode's canonical value, so one pass always lands on
+        a consistent theme.
         """
+        norm = _tokens.normalize_table(
+            "light" if C_BG == THEMES["light"]["BG"] else "dark")
+
         def remap(color):
             if isinstance(color, str):
                 key = color.lower()
-                if key in _THEME_REMAP:
-                    return _THEME_REMAP[key]
+                if key in norm:
+                    return norm[key]
             return color
 
         def repaint(widget):
@@ -1650,195 +1668,166 @@ class App(ctk.CTk):
             pass
 
     def _build_sidebar(self):
-        # Phase 3 UI revamp: sidebar grouped into 3 sections (MONITOR /
-        # CLEANUP / SYSTEM) instead of a flat 6-button column. Each
-        # section uses a muted label header. Some buttons get a numeric
-        # "badge" label (quarantine item count, process count) that is
-        # refreshed lazily by _refresh_sidebar_badges().
-        #
-        # v2.10.0 restyle: tighter brand block, hairline dividers,
-        # rounded nav pills and a quieter footer for a professional look.
-        sb = ctk.CTkFrame(self, fg_color=C_SIDEBAR, corner_radius=0, width=224)
+        """Left navigation rail — the v2.13.1 light-UI proposal layout.
+
+        Brand block on top, then MONITOR / CLEANUP / SYSTEM groups with
+        rounded nav pills (active = solid blue, white text) and numeric
+        badges right-aligned per row. Footer carries the rights badge,
+        Help and the version.
+        """
+        sb = ctk.CTkFrame(self, fg_color=C_SIDEBAR, corner_radius=0,
+                          width=212)
         sb.pack(side="left", fill="y")
         sb.pack_propagate(False)
 
         brand = ctk.CTkFrame(sb, fg_color="transparent")
-        brand.pack(fill="x", padx=18, pady=(22, 12))
-        try:
-            from PIL import Image as PILImage
-            _pil = PILImage.open(LOGO_PATH)
-            self._logo_img = ctk.CTkImage(_pil, size=(46, 46))
-            ctk.CTkLabel(brand, image=self._logo_img, text="").pack(
-                side="left", padx=(0, 12))
-        except Exception:  # noqa: BLE001
-            pass
-        bt = ctk.CTkFrame(brand, fg_color="transparent")
-        bt.pack(side="left")
-        ctk.CTkLabel(bt, text="CleanBoost", font=(FONT, 18, "bold"),
-                     anchor="w").pack(anchor="w")
-        ctk.CTkLabel(bt, text="PRO · system care", font=(FONT, 10),
-                     text_color=C_MUT, anchor="w").pack(anchor="w")
-
-        ctk.CTkFrame(sb, fg_color=C_LINE, height=1).pack(fill="x",
-                                                         padx=16, pady=(0, 10))
-
-        # Group container that we'll refresh badge labels inside.
-        self._sidebar_container = ctk.CTkFrame(sb, fg_color="transparent")
-        self._sidebar_container.pack(fill="x", padx=8, pady=(4, 0))
-        self._sidebar_badges = {}   # key -> CTkLabel that holds the badge text
-        for grp, entries in PAGE_GROUPS:
-            hdr = ctk.CTkLabel(
-                self._sidebar_container, text=grp,
-                font=(FONT, 9, "bold"),
-                text_color=C_MUT, anchor="w")
-            hdr.pack(fill="x", padx=(14, 0), pady=(10, 3))
-            for key, label in entries:
-                icon = PAGE_ICONS[key]
-                row = ctk.CTkFrame(self._sidebar_container,
-                                   fg_color="transparent")
-                row.pack(fill="x", pady=1)
-                b = ctk.CTkButton(
-                    row, text=f"  {icon}  {label}", anchor="w",
-                    fg_color="transparent", text_color=C_TXT,
-                    hover_color=C_BTN2_HOV, font=(FONT, 13),
-                    height=36, corner_radius=8,
-                    command=lambda k=key: self._show_page(k))
-                b.pack(side="left", fill="x", expand=True)
-                # The badge label sits to the right; its text is refreshed
-                # lazily — only the quarantine badge starts non-empty.
-                badge = ctk.CTkLabel(row, text="", font=(FONT, 9, "bold"),
-                                     text_color=C_MUT, anchor="center",
-                                     width=28)
-                badge.pack(side="right", padx=(0, 8))
-                self._nav_btns[key] = b
-                self._sidebar_badges[key] = badge
-
-        ctk.CTkLabel(sb, text="", fg_color="transparent").pack(fill="both", expand=True)
-        ctk.CTkFrame(sb, fg_color=C_LINE, height=1).pack(fill="x", padx=16)
-        ctk.CTkLabel(sb, text="© Dau Sy Manh", font=(FONT, 10),
-                     text_color=C_MUT).pack(pady=(8, 2))
-        ctk.CTkLabel(sb, text="CleanBoost v2.9.0", font=(FONT, 10),
-                     text_color=C_MUT).pack(pady=(0, 14))
-
-    def _build_main(self):
-        self._nav_btns = {}
-        self._sidebar_badges = {}
-        main = ctk.CTkFrame(self, fg_color=C_BG, corner_radius=0)
-        main.pack(fill="both", expand=True)
-
-        # Product bar: identity left, global command/search and utility
-        # actions right. Navigation is a separate, grouped horizontal menu.
-        top = ctk.CTkFrame(main, fg_color=C_SIDEBAR, height=66,
-                           corner_radius=0)
-        top.pack(fill="x")
-        top.pack_propagate(False)
-
-        brand = ctk.CTkFrame(top, fg_color="transparent")
-        brand.pack(side="left", padx=(22, 24))
+        brand.pack(fill="x", padx=16, pady=(20, 10))
         try:
             from PIL import Image as PILImage
             self._logo_img = ctk.CTkImage(PILImage.open(LOGO_PATH),
-                                          size=(36, 36))
+                                          size=(34, 34))
             ctk.CTkLabel(brand, image=self._logo_img, text="").pack(
                 side="left", padx=(0, 10))
         except Exception:  # noqa: BLE001
             pass
-        brand_text = ctk.CTkFrame(brand, fg_color="transparent")
-        brand_text.pack(side="left")
-        ctk.CTkLabel(brand_text, text="CLEANBOOST", font=(FONT, 14, "bold"),
+        bt = ctk.CTkFrame(brand, fg_color="transparent")
+        bt.pack(side="left")
+        ctk.CTkLabel(bt, text="CleanBoost", font=(FONT, 16, "bold"),
                      anchor="w").pack(anchor="w")
-        ctk.CTkLabel(brand_text, text="PC CARE CONSOLE", font=(FONT, 9),
+        ctk.CTkLabel(bt, text="PRO · system care", font=(FONT, 9),
                      text_color=C_MUT, anchor="w").pack(anchor="w")
 
-        # Global search (Phase 3 #search): filter current data sets.
-        srch = ctk.CTkFrame(top, fg_color=C_BG, corner_radius=9,
+        ctk.CTkFrame(sb, fg_color=C_LINE, height=1).pack(
+            fill="x", padx=14, pady=(4, 6))
+
+        # Group container — badge labels are refreshed by
+        # _refresh_sidebar_badges().
+        self._sidebar_container = ctk.CTkFrame(sb, fg_color="transparent")
+        self._sidebar_container.pack(fill="x", padx=10, pady=(2, 0))
+        self._nav_btns = {}
+        self._sidebar_badges = {}
+        for grp, entries in PAGE_GROUPS:
+            ctk.CTkLabel(self._sidebar_container, text=grp,
+                         font=(FONT, 9, "bold"), text_color=C_MUT,
+                         anchor="w").pack(fill="x", padx=(8, 0),
+                                          pady=(12, 3))
+            for key, label in entries:
+                row = ctk.CTkFrame(self._sidebar_container,
+                                   fg_color="transparent")
+                row.pack(fill="x", pady=1)
+                b = ctk.CTkButton(
+                    row, text=f"{PAGE_ICONS[key]}  {label}", anchor="w",
+                    fg_color="transparent", text_color=C_TXT,
+                    hover_color=C_BTN2_HOV, font=(FONT, 12, "bold"),
+                    height=34, corner_radius=8,
+                    command=lambda k=key: self._show_page(k))
+                b.pack(side="left", fill="x", expand=True)
+                b._cb_nav_button = True
+                badge = ctk.CTkLabel(row, text="", font=(FONT, 9, "bold"),
+                                     text_color=C_MUT, anchor="center",
+                                     width=30)
+                badge.pack(side="right", padx=(0, 8))
+                self._nav_btns[key] = b
+                self._sidebar_badges[key] = badge
+
+        # Footer: rights badge, Help, version.
+        ctk.CTkLabel(sb, text="", fg_color="transparent").pack(
+            fill="both", expand=True)
+        ctk.CTkFrame(sb, fg_color=C_LINE, height=1).pack(
+            fill="x", padx=14, pady=(0, 8))
+        is_admin = privilege.is_admin()
+        self.admin_badge = ctk.CTkLabel(
+            sb, text="ADMIN" if is_admin else "STANDARD USER",
+            font=(FONT, 9, "bold"),
+            text_color=C_GRN if is_admin else C_MUT, anchor="w")
+        self.admin_badge.pack(fill="x", padx=18, pady=(0, 6))
+        help_btn = ctk.CTkButton(sb, text="Help  ?", anchor="w",
+                                 height=30, corner_radius=8,
+                                 fg_color="transparent",
+                                 text_color=C_MUT,
+                                 hover_color=C_BTN2_HOV,
+                                 font=(FONT, 11),
+                                 command=lambda: HelpWindow(self))
+        help_btn.pack(fill="x", padx=12, pady=(0, 4))
+        ctk.CTkLabel(sb, text="CleanBoost v2.13.1", font=(FONT, 9),
+                     text_color=C_MUT, anchor="w").pack(
+                         fill="x", padx=18, pady=(0, 12))
+
+    def _build_main(self):
+        """v2.13.1 shell: left nav rail + right work column (the
+        light-UI proposal §4.4). Keeps every widget contract the tests
+        and internal code rely on (search_var, page_title, opt_btn,
+        status_lbl, toast...)."""
+        main = ctk.CTkFrame(self, fg_color=C_BG, corner_radius=0)
+        # v2.13.1 FIX: the nav rail must pack BEFORE the work area —
+        # packing it after a fill-both frame pushed the whole sidebar
+        # BELOW the content instead of beside it.
+        self._build_sidebar()
+        main.pack(side="left", fill="both", expand=True)
+
+        right = ctk.CTkFrame(main, fg_color=C_BG, corner_radius=0)
+        right.pack(side="left", fill="both", expand=True)
+
+        # Top command bar: global search left, theme + hero CTA right.
+        top = ctk.CTkFrame(right, fg_color=C_SIDEBAR, height=62,
+                           corner_radius=0)
+        top.pack(fill="x")
+        top.pack_propagate(False)
+
+        srch = ctk.CTkFrame(top, fg_color=C_CARD, corner_radius=9,
                             height=36, border_width=1, border_color=C_LINE)
-        srch.pack(side="left", padx=(20, 0))
+        srch.pack(side="left", padx=(18, 0), pady=13)
         srch.pack_propagate(False)
         self.search_var = tk.StringVar()
         self.search_var.trace_add("write",
                                   lambda *_: self._on_search_changed())
         search_entry = ctk.CTkEntry(
-            srch, textvariable=self.search_var, width=236, height=34,
+            srch, textvariable=self.search_var, width=226, height=34,
             border_width=0, fg_color="transparent",
-            placeholder_text="Search…",
+            text_color=C_TXT,
             font=(FONT, 12), corner_radius=9)
-        search_entry.pack(side="left", padx=10)
+        search_entry.pack(side="left", padx=(10, 2))
+        # CustomTkinter bug: a CTkEntry bound to a textvariable NEVER
+        # draws its placeholder_text (verified in isolation). Draw our
+        # own floating placeholder label and hide it whenever there is
+        # text — the mockup's "Search processes, rules…" hint.
+        self._search_ph = ctk.CTkLabel(srch, text="Search processes, rules…",
+                                       text_color=C_MUT, font=(FONT, 12))
+        self._search_ph.place(in_=search_entry, x=2, rely=0.5, anchor="w")
+
+        def _upd_search_ph(*_):
+            try:
+                if self.search_var.get():
+                    self._search_ph.place_forget()
+                else:
+                    self._search_ph.place(in_=search_entry, x=2,
+                                          rely=0.5, anchor="w")
+            except Exception:  # noqa: BLE001
+                pass
+        self.search_var.trace_add("write", _upd_search_ph)
         ctk.CTkLabel(srch, text="⌕", font=(FONT, 20),
-                     text_color=C_MUT).pack(side="left", padx=(4, 10))
+                     text_color=C_MUT).pack(side="left", padx=(2, 10))
 
         tools = ctk.CTkFrame(top, fg_color="transparent")
-        tools.pack(side="right", padx=22)
+        tools.pack(side="right", padx=16)
         self.opt_btn = ctk.CTkButton(
-            tools, text="Run optimization", width=160, height=36,
+            tools, text="⚡ Optimize 1-Click", width=150, height=36,
             font=(FONT, 12, "bold"), fg_color=C_ACC_BTN,
             text_color=C_ONCOLOR, hover_color=C_ACC_BTN_HOV,
             corner_radius=9,
             command=self._optimize_all)
-        self.opt_btn.pack(side="right", padx=(10, 0))
-        help_btn = ctk.CTkButton(tools, text="Help", width=54, height=36,
-                                 font=(FONT, 11, "bold"), fg_color=C_BTN2,
-                                 text_color=C_BTN2_TXT,
-                                 hover_color=C_BTN2_HOV, corner_radius=9,
-                                 command=lambda: HelpWindow(self))
-        help_btn.pack(side="right", padx=(8, 0))
+        self.opt_btn.pack(side="right", padx=(0, 0))
         self.theme_btn = ctk.CTkButton(
             tools, text="☀️" if C_BG == THEMES["dark"]["BG"] else "🌙",
             width=38, height=36, font=(FONT, 14), fg_color=C_BTN2,
             text_color=C_BTN2_TXT,
             hover_color=C_BTN2_HOV, corner_radius=9,
             command=self._toggle_theme)
-        self.theme_btn.pack(side="right", padx=(8, 0))
-        is_admin = privilege.is_admin()
-        self.admin_badge = ctk.CTkLabel(
-            tools, text="ADMIN" if is_admin else "STANDARD USER",
-            font=(FONT, 9, "bold"), text_color=C_GRN if is_admin else C_MUT,
-            fg_color=C_CARD, corner_radius=8)
-        self.admin_badge.pack(side="right", padx=(0, 8), ipadx=8, ipady=5)
+        self.theme_btn.pack(side="right", padx=(0, 10))
 
-        # Category menu replaces the old permanent sidebar. Each group is
-        # a compact horizontal menu with a clear, task-oriented category.
-        nav_shell = ctk.CTkFrame(main, fg_color=C_CARD, corner_radius=0,
-                                 height=58, border_width=0)
-        nav_shell.pack(fill="x")
-        nav_shell.pack_propagate(False)
-        self._sidebar_container = ctk.CTkFrame(nav_shell,
-                                               fg_color="transparent")
-        self._sidebar_container.pack(side="left", padx=18, pady=7)
-        self._sidebar_badges = {}
-        for grp, entries in PAGE_GROUPS:
-            group = ctk.CTkFrame(self._sidebar_container,
-                                 fg_color="transparent")
-            group.pack(side="left", padx=(0, 10))
-            ctk.CTkLabel(group, text=grp.title(), font=(FONT, 8, "bold"),
-                         text_color=C_MUT).pack(anchor="w", padx=(8, 0))
-            buttons = ctk.CTkFrame(group, fg_color="transparent")
-            buttons.pack(anchor="w")
-            for key, label in entries:
-                # v2.13.0: pages that carry a numeric badge get extra
-                # width so the badge never clips the label (the "20"
-                # badge used to overflow the pill edge). Widths stay
-                # compact so all 7 pages fit a 980px window.
-                extra = 26 if key in ("proc", "quar") else 0
-                b = ctk.CTkButton(
-                    buttons, text=f"{PAGE_ICONS[key]}  {label}",
-                    height=30, width=max(100, len(label) * 8 + 52 + extra),
-                    font=(FONT, 11, "bold"), anchor="center",
-                    fg_color="transparent", text_color=C_MUT,
-                    hover_color=C_BTN2_HOV, corner_radius=7,
-                    command=lambda k=key: self._show_page(k))
-                b.pack(side="left", padx=2)
-                b._cb_nav_button = True
-                self._nav_btns[key] = b
-                badge = ctk.CTkLabel(b, text="", font=(FONT, 8, "bold"),
-                                     text_color=C_MUT, width=0)
-                badge.place_forget()
-                self._sidebar_badges[key] = badge
-
-        # Page title and helper copy sit below navigation, aligned with
-        # the work surface rather than competing with global controls.
-        heading = ctk.CTkFrame(main, fg_color="transparent", height=70)
-        heading.pack(fill="x", padx=28, pady=(14, 0))
+        # Page title + helper copy (the mockup's "Overview" heading).
+        heading = ctk.CTkFrame(right, fg_color="transparent", height=64)
+        heading.pack(fill="x", padx=24, pady=(12, 0))
         heading.pack_propagate(False)
         self.page_title = ctk.CTkLabel(heading, text="",
                                        font=(FONT, 22, "bold"), anchor="w")
@@ -1848,8 +1837,8 @@ class App(ctk.CTk):
         self.page_subtitle.pack(anchor="w", pady=(1, 0))
 
         # pages
-        self.page_host = ctk.CTkFrame(main, fg_color=C_BG)
-        self.page_host.pack(fill="both", expand=True, padx=28, pady=(4, 10))
+        self.page_host = ctk.CTkFrame(right, fg_color=C_BG)
+        self.page_host.pack(fill="both", expand=True, padx=24, pady=(4, 8))
         for key, label in PAGES:
             if key == "dash":
                 # v2.7.0: Overview scrolls — the Top-10 panel made it
@@ -1866,8 +1855,9 @@ class App(ctk.CTk):
         self._build_startup(self._pages["startup"][0])
         self._build_automation(self._pages["auto"][0])
 
-        # status bar
-        sb = ctk.CTkFrame(main, fg_color=C_SIDEBAR, height=30, corner_radius=0)
+        # status bar (right column only — the rail keeps its own footer)
+        sb = ctk.CTkFrame(right, fg_color=C_SIDEBAR, height=28,
+                          corner_radius=0)
         sb.pack(fill="x", side="bottom")
         sb.pack_propagate(False)
         self.status_lbl = ctk.CTkLabel(sb, text="", font=(FONT, 11),
@@ -1878,7 +1868,7 @@ class App(ctk.CTk):
         # Phase 3 #toast: a small overlay that surfaces action results
         # (kill done, clean done, ...) and auto-hides after 5s, instead
         # of permanent label text that is easy to mistake for stale info.
-        self._toast_frame = ctk.CTkFrame(main, fg_color=C_CARD,
+        self._toast_frame = ctk.CTkFrame(right, fg_color=C_CARD,
                                          corner_radius=12,
                                          border_width=1,
                                          border_color=C_LINE)
@@ -1938,14 +1928,11 @@ class App(ctk.CTk):
                 n = badges.get(key, 0)
                 txt = str(n) if n else ""
                 try:
+                    # v2.13.1: badges live in their own row slot next to
+                    # the nav pill (sidebar layout) — just set the text.
                     badge.configure(
                         text=txt,
                         text_color=C_RED if n and key == "quar" else C_MUT)
-                    if txt:
-                        badge.place(relx=1.0, rely=0.5, anchor="e",
-                                    x=-9)
-                    else:
-                        badge.place_forget()
                 except Exception:  # noqa: BLE001
                     pass
 
@@ -2076,90 +2063,95 @@ class App(ctk.CTk):
 
     # ------------------------- Overview page -------------------------
     def _build_dashboard(self, page):
+        """v2.13.1 light-UI proposal layout (§4.4 mockup):
+
+        row 1: three metric cards (ring left, label + live subtitle right)
+        row 2: "For you, right now" advice card (wide) + Health card
+        row 3: process snapshot (Top-10)
+        """
         page.grid_columnconfigure((0, 1, 2, 3), weight=1, uniform="dash")
-        page.grid_columnconfigure(4, weight=2, uniform="dash")
-        page.grid_rowconfigure(8, weight=1)
+        page.grid_rowconfigure(4, weight=1)
 
         self.d_banner = ctk.CTkLabel(page, text="", fg_color="#7f1d1d",
                                      corner_radius=8, text_color="#ffffff",
                                      font=(FONT, 12, "bold"))
 
-        # Executive status panel: one visual anchor, one main action.
-        hero = ctk.CTkFrame(page, fg_color=C_CARD, corner_radius=14,
-                            border_width=1, border_color=C_LINE)
-        hero.grid(row=1, column=0, columnspan=5, sticky="ew", pady=(0, 12))
-        hero.grid_columnconfigure(0, weight=1)
-        hero.grid_columnconfigure(1, weight=0)
-        hero_left = ctk.CTkFrame(hero, fg_color="transparent")
-        hero_left.grid(row=0, column=0, sticky="nsew", padx=(22, 12),
-                       pady=9)
-        ctk.CTkLabel(hero_left, text="SYSTEM OVERVIEW",
-                     font=(FONT, 9, "bold"), text_color=C_ACC,
-                     anchor="w").pack(anchor="w")
-        ctk.CTkLabel(hero_left, text="Your PC, at a glance",
-                     font=(FONT, 23, "bold"), anchor="w").pack(
-                         anchor="w", pady=(5, 2))
-        ctk.CTkLabel(hero_left,
-                     text="Monitor resource use, review system health, and choose a safe next step.",
-                     font=(FONT, 12), text_color=C_MUT, anchor="w",
-                     wraplength=600, justify="left").pack(anchor="w")
-        self.dash_msg = ctk.CTkLabel(hero_left, text="",
-                                     text_color=C_MUT, font=(FONT, 11),
-                                     anchor="w", wraplength=600,
-                                     justify="left")
-        self.dash_msg.pack(anchor="w", pady=(8, 0))
-
-        hero_action = ctk.CTkFrame(hero, fg_color=C_CARD2, corner_radius=11)
-        hero_action.grid(row=0, column=1, sticky="ns", padx=(8, 18),
-                         pady=6)
-        ctk.CTkLabel(hero_action, text="QUICK OPTIMIZATION",
-                     font=(FONT, 9, "bold"), text_color=C_MUT).pack(
-                         anchor="w", padx=13, pady=(5, 1))
-        ctk.CTkLabel(hero_action,
-                     text="Level 1 cleanup · quarantine only",
-                     font=(FONT, 10), text_color=C_TXT,
-                     justify="left").pack(anchor="w", padx=13, pady=(0, 5))
-        self.optimize_btn = ctk.CTkButton(
-            hero_action, text="Optimize this PC", height=28,
-            fg_color=C_ACC_BTN, hover_color=C_ACC_BTN_HOV,
-            text_color=C_ONCOLOR, font=(FONT, 11, "bold"),
-            corner_radius=8, command=self._optimize)
-        self.optimize_btn.pack(fill="x", padx=12, pady=(0, 8))
-        self.opt_prog = ctk.CTkProgressBar(hero_action, height=4)
-        self.opt_prog.pack(fill="x", padx=13, pady=(0, 2))
-        self.opt_prog.set(0)
-        self.opt_msg = ctk.CTkLabel(hero_action, text="Ready when you are",
-                                    font=(FONT, 9), text_color=C_MUT,
-                                    wraplength=240, justify="left")
-        self.opt_msg.pack(anchor="w", padx=13, pady=(0, 4))
-
-        # Resource telemetry strip. Rings are intentionally subordinate
-        # to the hero and have equal widths for fast scanning.
+        # --- metric cards: ring left, bold label + live subtitle right.
         metric_specs = (("RAM", "g_ram"), ("CPU", "g_cpu"),
                         ("Disk", "g_disk"))
         for col, (label, attr) in enumerate(metric_specs):
             card = ctk.CTkFrame(page, fg_color=C_CARD, corner_radius=12,
                                 border_width=1, border_color=C_LINE)
-            card.grid(row=2, column=col, sticky="nsew", padx=(0, 8),
-                      pady=(0, 12))
-            ctk.CTkLabel(card, text=label.upper(), font=(FONT, 9, "bold"),
-                         text_color=C_MUT).pack(anchor="w", padx=13,
-                                                pady=(10, 0))
-            gauge = RingGauge(card, label, size=94)
-            gauge.pack(anchor="center", padx=4, pady=(0, 3))
+            card.grid(row=1, column=col, sticky="nsew",
+                      padx=(0 if col == 0 else 12, 0), pady=(0, 12))
+            # Label goes to the right-hand column (mockup) — an empty
+            # ring label avoids the duplicated "RAM / RAM" text.
+            gauge = RingGauge(card, "", size=78)
+            gauge.pack(side="left", padx=(14, 10), pady=14)
             setattr(self, attr, gauge)
+            side = ctk.CTkFrame(card, fg_color="transparent")
+            side.pack(side="left", padx=(0, 10), pady=14)
+            ctk.CTkLabel(side, text=label, font=(FONT, 13, "bold"),
+                         anchor="w").pack(anchor="w")
+            sub = ctk.CTkLabel(side, text="", font=(FONT, 10),
+                               text_color=C_MUT, anchor="w",
+                               wraplength=110, justify="left")
+            sub.pack(anchor="w")
+            setattr(self, attr + "_sub", sub)
 
-        # Health panel shares the strip, but gets extra width and emphasis.
+        # --- advice card ("Đề xuất cho bạn") — wide, left.
+        advice = ctk.CTkFrame(page, fg_color=C_CARD, corner_radius=12,
+                              border_width=1, border_color=C_LINE)
+        advice.grid(row=2, column=0, columnspan=3, sticky="nsew",
+                    padx=(0, 12), pady=(0, 12))
+        ctk.CTkLabel(advice, text="FOR YOU, RIGHT NOW",
+                     font=(FONT, 9, "bold"), text_color=C_MUT,
+                     anchor="w").pack(anchor="w", padx=16, pady=(12, 6))
+        chip_row = ctk.CTkFrame(advice, fg_color="transparent")
+        chip_row.pack(anchor="w", fill="x", padx=14)
+        self.optimize_btn = ctk.CTkButton(
+            chip_row, text="⚡ Optimize 1-Click", height=32,
+            fg_color=C_ACC_BTN, hover_color=C_ACC_BTN_HOV,
+            text_color=C_ONCOLOR, font=(FONT, 11, "bold"),
+            corner_radius=8, command=self._optimize)
+        self.optimize_btn.pack(side="left", padx=(0, 8))
+        self.light_btn = ctk.CTkButton(
+            chip_row, text="Clean memory", height=32, fg_color="#0e9f6e",
+            text_color=C_ONCOLOR, hover_color="#0b7f57",
+            font=(FONT, 11, "bold"), corner_radius=8, command=self._light)
+        self.light_btn.pack(side="left", padx=(0, 8))
+        self.emergency_btn = ctk.CTkButton(
+            chip_row, text="Review apps", height=32, fg_color=C_BTN2,
+            text_color=C_BTN2_TXT, hover_color=C_BTN2_HOV,
+            font=(FONT, 11, "bold"), corner_radius=8,
+            command=self._emergency)
+        self.emergency_btn.pack(side="left", padx=(0, 8))
+        self.opt_prog = ctk.CTkProgressBar(advice, height=4)
+        self.opt_prog.pack(fill="x", padx=16, pady=(10, 0))
+        self.opt_prog.set(0)
+        self.opt_msg = ctk.CTkLabel(advice, text="Ready when you are",
+                                    font=(FONT, 9), text_color=C_MUT,
+                                    anchor="w", justify="left")
+        self.opt_msg.pack(anchor="w", padx=16, pady=(2, 0))
+        self.dash_msg = ctk.CTkLabel(advice, text="",
+                                     text_color=C_MUT, font=(FONT, 11),
+                                     anchor="w", wraplength=520,
+                                     justify="left")
+        self.dash_msg.pack(anchor="w", padx=16, pady=(4, 12))
+        # Dynamic advice chips (core/advice.py) append under the statics.
+        self.advice_box = ctk.CTkFrame(advice, fg_color="transparent")
+        self.advice_box.pack(fill="x", padx=10, pady=(0, 10))
+
+        # --- health card — right of advice; trend sparkline lives here.
         health = ctk.CTkFrame(page, fg_color=C_CARD, corner_radius=12,
                               border_width=1, border_color=C_LINE)
-        health.grid(row=2, column=3, columnspan=2, sticky="nsew",
-                    padx=(0, 0), pady=(0, 12))
-        health.grid_columnconfigure(1, weight=1)
+        health.grid(row=2, column=3, sticky="nsew", pady=(0, 12))
+        health.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(health, text="HEALTH SCORE", font=(FONT, 9, "bold"),
                      text_color=C_MUT).grid(row=0, column=0, columnspan=2,
-                                            sticky="w", padx=16, pady=(11, 0))
+                                            sticky="w", padx=16, pady=(12, 0))
         self.health_ring = HealthRing(health, size=82)
-        self.health_ring.grid(row=1, column=0, rowspan=3, padx=(8, 2),
+        self.health_ring.grid(row=1, column=0, rowspan=3, padx=(10, 2),
                               pady=(1, 5))
         self.health_score_lbl = ctk.CTkLabel(
             health, text="-- / 100", font=(FONT, 21, "bold"),
@@ -2168,12 +2160,12 @@ class App(ctk.CTk):
                                    padx=(2, 12), pady=(7, 0))
         self.health_break_lbl = ctk.CTkLabel(
             health, text="Calculating automatically…", font=(FONT, 10),
-            text_color=C_MUT, anchor="w", wraplength=280, justify="left")
+            text_color=C_MUT, anchor="w", wraplength=190, justify="left")
         self.health_break_lbl.grid(row=2, column=1, sticky="nw",
                                    padx=(2, 12), pady=(2, 0))
         self.health_suggest_lbl = ctk.CTkLabel(
             health, text="", font=(FONT, 10), text_color=C_TXT,
-            anchor="w", wraplength=280, justify="left")
+            anchor="w", wraplength=190, justify="left")
         self.health_suggest_lbl.grid(row=3, column=1, sticky="nw",
                                      padx=(2, 12), pady=(1, 0))
         self.health_refresh_btn = ctk.CTkButton(
@@ -2185,74 +2177,16 @@ class App(ctk.CTk):
         self.health_refresh_btn.grid(row=4, column=1, sticky="w",
                                      padx=(2, 12), pady=(2, 9))
 
-        # Action shelf: safe routine clean and explicit RAM recovery.
-        ctk.CTkLabel(page, text="RECOMMENDED ACTIONS",
-                     font=(FONT, 9, "bold"), text_color=C_MUT,
-                     anchor="w").grid(row=3, column=0, columnspan=5,
-                                      sticky="w", pady=(2, 6))
-        action_shelf = ctk.CTkFrame(page, fg_color="transparent")
-        action_shelf.grid(row=4, column=0, columnspan=5, sticky="ew",
-                          pady=(0, 8))
-        action_shelf.grid_columnconfigure((0, 1), weight=1, uniform="actions")
-        c1 = ctk.CTkFrame(action_shelf, fg_color=C_CARD, corner_radius=12,
-                          border_width=1, border_color=C_LINE)
-        c1.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
-        ctk.CTkLabel(c1, text="Recover memory", font=(FONT, 13, "bold"),
-                     anchor="w").pack(anchor="w", padx=16, pady=(13, 3))
-        ctk.CTkLabel(c1, text="Review memory-heavy apps before closing any process.",
-                     font=(FONT, 10), text_color=C_MUT, anchor="w",
-                     wraplength=410, justify="left").pack(anchor="w", padx=16)
-        self.emergency_btn = ctk.CTkButton(
-            c1, text="Review apps", height=32, fg_color="#c53030",
-            text_color=C_ONCOLOR, hover_color="#a52626",
-            font=(FONT, 10, "bold"), corner_radius=7,
-            command=self._emergency)
-        self.emergency_btn.pack(anchor="w", padx=16, pady=(7, 9))
-
-        c2 = ctk.CTkFrame(action_shelf, fg_color=C_CARD, corner_radius=12,
-                          border_width=1, border_color=C_LINE)
-        c2.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
-        ctk.CTkLabel(c2, text="Light memory cleanup", font=(FONT, 13, "bold"),
-                     anchor="w").pack(anchor="w", padx=16, pady=(13, 3))
-        ctk.CTkLabel(c2, text="Clear standby cache without closing your apps.",
-                     font=(FONT, 10), text_color=C_MUT, anchor="w",
-                     wraplength=410, justify="left").pack(anchor="w", padx=16)
-        self.light_btn = ctk.CTkButton(
-            c2, text="Clean memory", height=32, fg_color="#0e9f6e",
-            text_color=C_ONCOLOR, hover_color="#0b7f57",
-            font=(FONT, 10, "bold"), corner_radius=7, command=self._light)
-        self.light_btn.pack(anchor="w", padx=16, pady=(7, 9))
-
-        # v2.13.0: data-driven recommended actions (core/advice.py).
-        # Rebuilt from live numbers every ~24s; each chip is one click.
-        self.advice_box = ctk.CTkFrame(page, fg_color="transparent")
-        self.advice_box.grid(row=5, column=0, columnspan=5, sticky="ew",
-                             pady=(0, 8))
-        ctk.CTkLabel(self.advice_box, text="FOR YOU, RIGHT NOW",
-                     font=(FONT, 9, "bold"), text_color=C_MUT,
-                     anchor="w").pack(anchor="w", pady=(0, 4))
-
-        # v2.13.0: 24h RAM/CPU/disk trend sparkline (cleaner/trend.py).
-        trend_card = ctk.CTkFrame(page, fg_color=C_CARD, corner_radius=12,
-                                  border_width=1, border_color=C_LINE)
-        trend_card.grid(row=6, column=0, columnspan=5, sticky="ew",
-                        pady=(0, 12))
-        trend_head = ctk.CTkFrame(trend_card, fg_color="transparent")
-        trend_head.pack(fill="x", padx=12, pady=(8, 0))
-        ctk.CTkLabel(trend_head, text="LAST 24 HOURS",
-                     font=(FONT, 9, "bold"),
-                     text_color=C_MUT).pack(side="left")
-        ctk.CTkLabel(trend_head,
-                     text="— RAM    — CPU    — Disk used",
-                     font=(FONT, 9), text_color=C_MUT).pack(
-            side="right")
-        self.trend_canvas = TrendCanvas(trend_card, height=64)
-        self.trend_canvas.pack(fill="x", padx=10, pady=(2, 8))
+        # v2.13.0: 24h RAM/CPU/disk trend sparkline (cleaner/trend.py) —
+        # tucked into the health card so the layout stays one screen.
+        self.trend_canvas = TrendCanvas(health, height=46)
+        self.trend_canvas.grid(row=5, column=0, columnspan=2, sticky="ew",
+                               padx=10, pady=(0, 10))
 
         # Process snapshot is a single, legible work area rather than two
         # equal-height text boxes competing with the system summary.
         process_head = ctk.CTkFrame(page, fg_color="transparent")
-        process_head.grid(row=7, column=0, columnspan=5, sticky="ew",
+        process_head.grid(row=3, column=0, columnspan=4, sticky="ew",
                           pady=(0, 5))
         ctk.CTkLabel(process_head, text="RESOURCE-HEAVY PROCESSES",
                      font=(FONT, 9, "bold"), text_color=C_MUT,
@@ -2268,7 +2202,7 @@ class App(ctk.CTk):
         self.top_refresh_btn.pack(side="right")
 
         tables = ctk.CTkFrame(page, fg_color="transparent")
-        tables.grid(row=8, column=0, columnspan=5, sticky="nsew")
+        tables.grid(row=4, column=0, columnspan=4, sticky="nsew")
         tables.grid_columnconfigure((0, 1), weight=1, uniform="tables")
         t1 = ctk.CTkFrame(tables, fg_color=C_CARD, corner_radius=11,
                           border_width=1, border_color=C_LINE)
@@ -2319,9 +2253,15 @@ class App(ctk.CTk):
                 return
             mem, cpu, disk = res
             try:
-                self.g_ram.set(mem["percent"], f"{mem['used']/GB:.1f}/{mem['total']/GB:.1f} GB")
+                self.g_ram.set(mem["percent"], "")
+                self.g_ram_sub.configure(
+                    text=f"{mem['used']/GB:.1f} / {mem['total']/GB:.1f} GB")
                 self.g_cpu.set(min(cpu, 100), "")
-                self.g_disk.set(disk["percent"], f"{100-disk['percent']:.0f}% free")
+                self.g_cpu_sub.configure(
+                    text=f"{system_info.cpu_count()} cores")
+                self.g_disk.set(disk["percent"], "")
+                self.g_disk_sub.configure(
+                    text=f"{100 - disk['percent']:.0f}% free")
                 warns = []
                 if mem["percent"] >= 90:
                     warns.append(f"RAM is {mem['percent']:.0f}% full — free some RAM!")
@@ -2329,7 +2269,7 @@ class App(ctk.CTk):
                     warns.append(f"Disk only {100-disk['percent']:.0f}% free — clean junk files!")
                 if warns:
                     self.d_banner.configure(text="WARNING: " + "  |  ".join(warns))
-                    self.d_banner.grid(row=0, column=0, columnspan=5,
+                    self.d_banner.grid(row=0, column=0, columnspan=4,
                                        sticky="ew", pady=(0, 12))
                 else:
                     self.d_banner.grid_forget()
